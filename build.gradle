@@ -16,6 +16,13 @@ repositories {
 loom {
 	splitEnvironmentSourceSets()
 
+	runs {
+		client {
+			// DevAuth (run/mods/DevAuth-fabric-*.jar): real Microsoft login in the dev client
+			vmArg "-Ddevauth.enabled=true"
+		}
+	}
+
 	mods {
 		"hinekora" {
 			sourceSet sourceSets.main
@@ -40,6 +47,13 @@ processResources {
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+}
+
+// Build and copy the jar into the Modrinth "SkyBlock Enhanced" instance
+tasks.register('deploy', Copy) {
+	dependsOn build
+	from layout.buildDirectory.file("libs/hinekora-${project.mod_version}.jar")
+	into "${System.getProperty('user.home')}/Library/Application Support/ModrinthApp/profiles/SkyBlock Enhanced/mods"
 }
 
 tasks.withType(JavaCompile).configureEach {
