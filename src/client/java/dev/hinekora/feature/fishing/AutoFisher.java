@@ -1,0 +1,88 @@
+package dev.hinekora.feature.fishing;
+
+import dev.hinekora.feature.Feature;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.projectile.FishingHook;
+import net.minecraft.world.item.Items;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * Auto-caster for Hypixel SkyBlock fishing. On a bite Hypixel spawns an armor
+ * stand named "!!!" above the bobber (the same signal SkyHanni reads); this
+ * watches for it, reels in, and recasts. Only reads entity state already sent
+ * to the client and only issues normal use-item actions.
+ */
+public class AutoFisher extends Feature {
+	private static final double MARKER_RANGE = 3.5;
+	private static final String BITE_MARKER = "!!!";
+
+	private enum State { WAITING, BITTEN }
+
+	private State state = State.WAITING;
+	private int cooldown;
+
+	public AutoFisher() {
+		super("AutoFish", GLFW.GLFW_KEY_O);
+	}
+
+	@Override
+	public void tick(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		if (mc.screen != null || !player.getMainHandItem().is(Items.FISHING_ROD)) {
+			return;
+		}
+		if (cooldown > 0) {
+			cooldown--;
+			return;
+		}
+
+		FishingHook hook = player.fishing;
+		switch (state) {
+			case WAITING -> {
+				if (hook == null) {
+					useRod(mc); // (re)cast
+					cooldown = between(10, 20);
+				} else if (biteMarkerNear(mc, hook)) {
+					state = State.BITTEN;
+					cooldown = between(2, 5); // reaction delay before reeling
+				}
+			}
+			case BITTEN -> {
+				if (hook != null) {
+					useRod(mc); // reel in
+				}
+				state = State.WAITING;
+				cooldown = between(15, 25); // pause before recast
+			}
+		}
+	}
+
+	@Override
+	protected void onToggle() {
+		state = State.WAITING;
+		cooldown = 0;
+	}
+
+	private boolean biteMarkerNear(Minecraft mc, FishingHook hook) {
+		return !mc.level.getEntitiesOfClass(
+				ArmorStand.class,
+				hook.getBoundingBox().inflate(MARKER_RANGE),
+				as -> as.hasCustomName() && as.getCustomName().getString().contains(BITE_MARKER)
+		).isEmpty();
+	}
+
+	private void useRod(Minecraft mc) {
+		if (mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND).consumesAction()) {
+			mc.player.swing(InteractionHand.MAIN_HAND);
+		}
+	}
+
+	private static int between(int minInclusive, int maxInclusive) {
+		return ThreadLocalRandom.current().nextInt(minInclusive, maxInclusive + 1);
+	}
+}

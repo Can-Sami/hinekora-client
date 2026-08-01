@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "hinekora",
+	"version": "${version}",
+	"name": "Hinekora",
+	"description": "Client-side quality of life features.",
+	"authors": [
+		"cansani"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.hinekora.HinekoraClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~26.1.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
