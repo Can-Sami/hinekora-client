@@ -45,7 +45,7 @@ public abstract class Feature {
 		}
 	}
 
-	/** Called every client tick while enabled; mc.player and mc.level are non-null. */
+	/** Called every client tick while enabled; mc.player, mc.level and mc.gameMode are non-null. */
 	public abstract void tick(Minecraft mc);
 
 	/** Reset internal state when toggled. */
