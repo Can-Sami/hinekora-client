@@ -28,6 +28,8 @@ public class AutoFisher extends Feature {
 	private State state = State.WAITING;
 	private int cooldown;
 	private int ticksWaiting;
+	/** Stays false until the player casts the first line themselves; only then do we take over. */
+	private boolean started;
 
 	public AutoFisher() {
 		super("AutoFish", GLFW.GLFW_KEY_O);
@@ -48,19 +50,25 @@ public class AutoFisher extends Feature {
 		switch (state) {
 			case WAITING -> {
 				if (hook == null) {
-					useRod(mc); // (re)cast
+					if (!started) {
+						return; // idle until the player casts the first line
+					}
+					useRod(mc); // recast
 					ticksWaiting = 0;
 					cooldown = between(6, 12);
 				} else if (biteMarkerNear(mc, hook)) {
+					started = true;
 					state = State.BITTEN;
 					ticksWaiting = 0;
 					// 1 tick (50ms, the tick clock's floor) reaction; 1 in 10 a slower 100-200ms
 					cooldown = ThreadLocalRandom.current().nextInt(10) == 0 ? between(2, 4) : 1;
-				} else if (hook.getHookedIn() != null || ++ticksWaiting > STALL_TICKS) {
+				} else if (started && (hook.getHookedIn() != null || ++ticksWaiting > STALL_TICKS)) {
 					// snagged a mob, or landed somewhere nothing will ever bite: reel in and retry
 					useRod(mc);
 					ticksWaiting = 0;
 					cooldown = between(7, 12);
+				} else {
+					started = true; // the player's own cast is in the water; take it from here
 				}
 			}
 			case BITTEN -> {
@@ -78,6 +86,7 @@ public class AutoFisher extends Feature {
 		state = State.WAITING;
 		cooldown = 0;
 		ticksWaiting = 0;
+		started = false;
 	}
 
 	private boolean biteMarkerNear(Minecraft mc, FishingHook hook) {

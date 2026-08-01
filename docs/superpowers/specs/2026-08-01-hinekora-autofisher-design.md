@@ -32,12 +32,18 @@ Bite detection is the SkyHanni method: on a bite, Hypixel spawns an armor stand
 named `!!!` above the bobber. Each tick, if the player's `FishingHook` exists,
 scan armor stands within 3.5 blocks of the hook for that name.
 
+The player makes the first cast themselves — the mod idles after being toggled
+on until a hook exists, then takes over the cycle. Toggling off re-arms that.
+
 State machine (per tick, only when toggled on, holding a fishing rod, no screen
 open):
 
-- `WAITING`, no hook → right-click to cast, cooldown 10–20 ticks
-- `WAITING`, hook + `!!!` marker → `BITTEN`, cooldown 2–5 ticks (reaction delay)
-- `BITTEN` → right-click to reel in, back to `WAITING`, cooldown 15–25 ticks
+- `WAITING`, no hook, not started → idle, wait for the player's own cast
+- `WAITING`, no hook, started → right-click to recast, cooldown 6–12 ticks
+- `WAITING`, hook + `!!!` marker → `BITTEN`, cooldown 1 tick (1 in 10: 2–4)
+- `WAITING`, hook attached to an entity (`getHookedIn()`) or 40s with no bite →
+  right-click to reel in and retry, cooldown 7–12 ticks
+- `BITTEN` → right-click to reel in, back to `WAITING`, cooldown 7–12 ticks
 
 Right-click = `gameMode.useItem()` + arm swing — the identical action a real
 click produces. The mod sends no custom packets and reads only entity state the
