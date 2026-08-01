@@ -49,7 +49,8 @@ public class AutoFisher extends Feature {
 					cooldown = between(6, 12);
 				} else if (biteMarkerNear(mc, hook)) {
 					state = State.BITTEN;
-					cooldown = between(2, 4); // reaction delay before reeling (100-200ms)
+					// 1 tick (50ms, the tick clock's floor) reaction; 1 in 10 a slower 100-200ms
+					cooldown = ThreadLocalRandom.current().nextInt(10) == 0 ? between(2, 4) : 1;
 				}
 			}
 			case BITTEN -> {
