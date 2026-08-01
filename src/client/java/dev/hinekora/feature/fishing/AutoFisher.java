@@ -46,10 +46,10 @@ public class AutoFisher extends Feature {
 			case WAITING -> {
 				if (hook == null) {
 					useRod(mc); // (re)cast
-					cooldown = between(10, 20);
+					cooldown = between(6, 12);
 				} else if (biteMarkerNear(mc, hook)) {
 					state = State.BITTEN;
-					cooldown = between(2, 5); // reaction delay before reeling
+					cooldown = between(2, 4); // reaction delay before reeling (100-200ms)
 				}
 			}
 			case BITTEN -> {
@@ -57,7 +57,7 @@ public class AutoFisher extends Feature {
 					useRod(mc); // reel in
 				}
 				state = State.WAITING;
-				cooldown = between(15, 25); // pause before recast
+				cooldown = between(7, 12); // pause before recast (350-600ms)
 			}
 		}
 	}
