@@ -20,11 +20,14 @@ import java.util.concurrent.ThreadLocalRandom;
 public class AutoFisher extends Feature {
 	private static final double MARKER_RANGE = 3.5;
 	private static final String BITE_MARKER = "!!!";
+	/** Give up and recast if nothing bites; longest SkyBlock wait is ~30s. Raise if you fish slow. */
+	private static final int STALL_TICKS = 20 * 40;
 
 	private enum State { WAITING, BITTEN }
 
 	private State state = State.WAITING;
 	private int cooldown;
+	private int ticksWaiting;
 
 	public AutoFisher() {
 		super("AutoFish", GLFW.GLFW_KEY_O);
@@ -46,11 +49,18 @@ public class AutoFisher extends Feature {
 			case WAITING -> {
 				if (hook == null) {
 					useRod(mc); // (re)cast
+					ticksWaiting = 0;
 					cooldown = between(6, 12);
 				} else if (biteMarkerNear(mc, hook)) {
 					state = State.BITTEN;
+					ticksWaiting = 0;
 					// 1 tick (50ms, the tick clock's floor) reaction; 1 in 10 a slower 100-200ms
 					cooldown = ThreadLocalRandom.current().nextInt(10) == 0 ? between(2, 4) : 1;
+				} else if (hook.getHookedIn() != null || ++ticksWaiting > STALL_TICKS) {
+					// snagged a mob, or landed somewhere nothing will ever bite: reel in and retry
+					useRod(mc);
+					ticksWaiting = 0;
+					cooldown = between(7, 12);
 				}
 			}
 			case BITTEN -> {
@@ -67,6 +77,7 @@ public class AutoFisher extends Feature {
 	protected void onToggle() {
 		state = State.WAITING;
 		cooldown = 0;
+		ticksWaiting = 0;
 	}
 
 	private boolean biteMarkerNear(Minecraft mc, FishingHook hook) {
