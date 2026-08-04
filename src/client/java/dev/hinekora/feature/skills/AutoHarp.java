@@ -12,6 +12,8 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.Arrays;
+
 /**
  * Plays Hypixel SkyBlock's Melody's Harp. The minigame is a chest GUI titled
  * "Harp - ..." whose seven key slots turn into quartz blocks the moment a note
@@ -41,6 +43,8 @@ public class AutoHarp extends Feature {
 	private final Timing clickDelay = new Timing();
 	/** One bit per key already pressed for its current lit stretch. */
 	private int pressed;
+	/** Whether a note was queued above each key when we last played it. */
+	private final boolean[] heading = new boolean[KEYS];
 
 	public AutoHarp() {
 		super("AutoHarp", Category.QOL, "Plays Melody's Harp notes as they light up",
@@ -51,7 +55,7 @@ public class AutoHarp extends Feature {
 	public void tick(Minecraft mc) {
 		AbstractContainerScreen<?> screen = Containers.open(mc);
 		if (screen == null || !Containers.title(mc).startsWith(HARP_TITLE)) {
-			pressed = 0;
+			reset();
 			return;
 		}
 		AbstractContainerMenu menu = screen.getMenu();
@@ -63,6 +67,13 @@ public class AutoHarp extends Feature {
 
 		int lit = litKeys(menu);
 		pressed &= lit; // a key that went dark counts as a fresh note next time it lights
+		for (int key = 0; key < KEYS; key++) {
+			// the note that was queued above this key has landed: allow it to be played again
+			if (heading[key] && !noteFallingOnto(menu, FIRST_KEY_SLOT + key)) {
+				heading[key] = false;
+				pressed &= ~(1 << key);
+			}
+		}
 		if (!clickDelay.ready()) {
 			return;
 		}
@@ -77,19 +88,28 @@ public class AutoHarp extends Feature {
 		int key = Integer.numberOfTrailingZeros(pending);
 		int slot = FIRST_KEY_SLOT + key;
 		Containers.middleClick(mc, menu, slot);
-		// a note already falling onto this key relights it without it ever going dark,
-		// so leave the bit clear or we lock ourselves out of the repeated note
-		if (!noteFallingOnto(menu, slot)) {
-			pressed |= 1 << key;
-		}
+		// Always mark it pressed. The click changes nothing client-side, so the key stays
+		// quartz until the server reacts a round-trip later; leaving the bit clear to allow
+		// a repeated note would instead re-click this same key every gate until then.
+		pressed |= 1 << key;
+		// A note falling onto the key relights it with no dark frame in between, which the
+		// pressed &= lit clear would otherwise miss, so track the heading and release the
+		// bit when that note lands or moves on.
+		heading[key] = noteFallingOnto(menu, slot);
 		long floor = Math.round(reactionMs.get());
 		clickDelay.schedule(floor, floor + CLICK_SPREAD_MS);
 	}
 
 	@Override
 	protected void onToggle() {
-		pressed = 0;
+		reset();
 		clickDelay.clear();
+	}
+
+	/** Forget the board; the next time the GUI opens every lit key is a fresh note. */
+	private void reset() {
+		pressed = 0;
+		Arrays.fill(heading, false);
 	}
 
 	/** Bit set of the key slots currently showing quartz, i.e. "press me now". */

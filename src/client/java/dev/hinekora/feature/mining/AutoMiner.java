@@ -4,6 +4,7 @@ import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.util.Keys;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -50,6 +51,8 @@ public class AutoMiner extends Feature {
 
 	private final Rotations rotations = new Rotations(() -> rotationSpeed.get());
 	private final StrafeWalker walker = new StrafeWalker();
+	/** Owns only the attack key, so a release can never clear the player's own click. */
+	private final Keys attackKey = new Keys();
 	/** Blocks we aimed at and still couldn't hit after sidestepping. */
 	// ponytail: sticky until retoggle; expire entries if long unattended runs drift
 	private final Set<BlockPos> unreachable = new HashSet<>();
@@ -110,12 +113,16 @@ public class AutoMiner extends Feature {
 				walker.release(mc.options); // sidestep worked, we can see it now
 			}
 			blockedTicks = 0;
-			// continueDestroyBlock starts the dig itself when this is a new target
-			if (mc.gameMode.continueDestroyBlock(target, hit.getDirection())) {
-				player.swing(InteractionHand.MAIN_HAND);
-			}
+			// Hold the attack key and let vanilla do the digging rather than calling
+			// continueDestroyBlock ourselves. Vanilla runs continueAttack every tick from
+			// the key state: with the key up it calls stopDestroyBlock (costing the first
+			// tick of every block), and with anything else holding the key our extra call
+			// would land a second time in the same tick and break blocks at twice the
+			// legal rate. Owning the key is the only way to get exactly one dig per tick.
+			attackKey.set(mc.options.keyAttack, true);
 			return;
 		}
+		attackKey.set(mc.options.keyAttack, false);
 
 		if (walker.walking()) {
 			walker.tick(player, mc.options);
@@ -149,6 +156,7 @@ public class AutoMiner extends Feature {
 		unreachable.clear();
 		rotations.stop();
 		Minecraft mc = Minecraft.getInstance();
+		attackKey.release(mc.options);
 		walker.release(mc.options);
 		if (mc.gameMode != null) {
 			mc.gameMode.stopDestroyBlock();
@@ -157,6 +165,7 @@ public class AutoMiner extends Feature {
 
 	/** Stop digging and let go of every key, without forgetting what we're mining. */
 	private void idle(Minecraft mc) {
+		attackKey.set(mc.options.keyAttack, false);
 		mc.gameMode.stopDestroyBlock();
 		walker.release(mc.options);
 	}
@@ -169,6 +178,7 @@ public class AutoMiner extends Feature {
 	/** V5's vein movement: keep walking toward an out-of-reach target while aiming at it. */
 	// ponytail: no jump over 1-block obstacles like V5 has; add when flat terrain stops being enough
 	private void approach(Minecraft mc, LocalPlayer player) {
+		attackKey.set(mc.options.keyAttack, false); // nothing in reach to be digging at
 		mc.gameMode.stopDestroyBlock();
 		approaching = true;
 		walker.walkTo(Vec3.atCenterOf(target), false);

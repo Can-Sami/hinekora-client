@@ -70,8 +70,6 @@ public class AutoFarmer extends Feature {
 	/** Where the current side-step began, so it ends after a row rather than after a timer. */
 	private Vec3 turnStart;
 	private long turnDeadline;
-	/** True only while we hold attack ourselves, so we never clear the player's own click. */
-	private boolean attacking;
 	private int stallTicks;
 
 	public AutoFarmer() {
@@ -178,14 +176,10 @@ public class AutoFarmer extends Feature {
 
 	/**
 	 * Vanilla breaks blocks for as long as keyAttack is down, so holding it is the
-	 * whole of the digging. Releasing a key we never pressed would clear the latch
-	 * of a player holding the button themselves, so only ever undo our own press.
+	 * whole of the digging. Keys tracks that we own the press, so releasing can
+	 * never clear the latch of a player holding the button themselves.
 	 */
 	private void attack(Options options, boolean down) {
-		if (!down && !attacking) {
-			return;
-		}
-		attacking = down;
-		options.keyAttack.setDown(down);
+		keys.set(options.keyAttack, down);
 	}
 }
