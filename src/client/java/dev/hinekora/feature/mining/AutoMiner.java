@@ -11,14 +11,15 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -42,7 +43,10 @@ import java.util.stream.Collectors;
  * Nothing unbreakable is ever seeded, chosen or held: on servers that regenerate
  * a mined ore as bedrock and collapse its neighbours, the block under the
  * crosshair can turn into something no player can break at any moment, and
- * holding attack on it would stall the miner for a whole target timeout.
+ * holding attack on it would stall the miner for a whole target timeout. The
+ * client's own state answers that a round trip late — see {@link BlockSkips},
+ * which reads the server's block updates off the wire — so the two tests run
+ * together: the cheap client-side one first, the server's word behind it.
  */
 public class AutoMiner extends Feature {
 	/** Ticks staring at a block we can't hit before re-picking the point we aim at. */
@@ -63,12 +67,21 @@ public class AutoMiner extends Feature {
 	 */
 	private static final int TARGET_TIMEOUT_TICKS = 300;
 	/**
-	 * A hard ceiling on one block, counted only while the crosshair is on it.
-	 * Well past any real block, so it only fires when the server is refusing the
-	 * break (a protected region) while the client still thinks it is breakable —
-	 * the one case the unbreakable test cannot see from the client's state.
+	 * The floor under {@link #diggingBudget}, and the ceiling for any block the
+	 * client thinks is instant. Servers mine slower than the client predicts —
+	 * Skyblock computes its own mining speed and the client cannot see it — so
+	 * this has to cover a real break the client thinks takes no time. Three
+	 * seconds is well past any Skyblock ore and still an order of magnitude below
+	 * the half minute the miner used to spend leaning on one refusal.
 	 */
-	private static final int DIGGING_TIMEOUT_TICKS = 600;
+	private static final int MIN_DIGGING_TICKS = 60;
+	/**
+	 * How much longer than the client's own estimate a block may take before we
+	 * call it refused. Generous, because the cost of being wrong is asymmetric:
+	 * too low throws away real dig progress on a slow block, too high only wastes
+	 * the tail of one stall.
+	 */
+	private static final int DIGGING_SLACK = 3;
 	/**
 	 * How long a block stays skipped. Permanent skips accumulate until the miner
 	 * has blacklisted a whole vein it could have finished; the world moves (blocks
@@ -85,14 +98,16 @@ public class AutoMiner extends Feature {
 	/** V5's approachScanReach: how far past reach to look for a block worth walking toward. */
 	private final Setting.Num approachRadius = numSetting("Approach radius",
 			"How far away a block can be and still be walked to", 8, 5, 12, 1, "blocks");
+	private final Setting.Bool showTargets = boolSetting("Show targets",
+			"Draw the current and next block, and the turn between them", false);
 
 	private final Rotations rotations = new Rotations(() -> rotationSpeed.get());
 	private final StrafeWalker walker = new StrafeWalker();
 	/** Owns only the attack key, so a release can never clear the player's own click. */
 	private final Keys attackKey = new Keys();
-	/** Blocks we aimed at and still couldn't hit, mapped to when they stop being skipped. */
-	private final Map<BlockPos, Long> unreachable = new HashMap<>();
 	private BlockPos target;
+	/** Ticks the crosshair may stay on the current target before we call it refused. */
+	private int diggingBudget = MIN_DIGGING_TICKS;
 	/** Ticks the current target has been held without the crosshair reaching it. */
 	private int targetTicks;
 	/** Ticks spent with the crosshair on the current target, i.e. actually digging. */
@@ -107,6 +122,31 @@ public class AutoMiner extends Feature {
 
 	public AutoMiner() {
 		super("AutoMine", Category.MINING, "Digs every block on the filter list around you", GLFW.GLFW_KEY_I);
+		MinerDebug.attach(this);
+	}
+
+	public boolean showTargets() {
+		return showTargets.get();
+	}
+
+	/** The block being dug right now, or null; read by {@link MinerDebug}. */
+	public BlockPos target() {
+		return target;
+	}
+
+	/**
+	 * What {@link #nextTarget} would pick if the current target were gone — the
+	 * same scan, with that one position excluded. A radius scan, so callers must
+	 * ask at most once a tick, and only while something wants to draw it.
+	 */
+	public BlockPos preview(Minecraft mc) {
+		if (target == null) {
+			return null;
+		}
+		Set<BlockPos> excluded = new HashSet<>(BlockSkips.positions());
+		excluded.add(target);
+		BlockPos best = bestInRadius(mc, mc.player.blockInteractionRange(), excluded);
+		return best == null && approachWalk.get() ? bestInRadius(mc, approachRadius.get(), excluded) : best;
 	}
 
 	@Override
@@ -130,7 +170,7 @@ public class AutoMiner extends Feature {
 			reportUnbreakableFilter(mc);
 		}
 
-		expireUnreachable();
+		BlockSkips.expire();
 
 		if (target == null || !matches(mc, target)) {
 			// The block may have just regenerated into bedrock or collapsed with a
@@ -188,11 +228,12 @@ public class AutoMiner extends Feature {
 			// and re-picked from zero, forever on a hard enough one. The timeout is
 			// there for a target we cannot get onto, not one we are actively digging.
 			targetTicks = 0;
-			if (++diggingTicks > DIGGING_TIMEOUT_TICKS) {
+			if (++diggingTicks > diggingBudget) {
 				idle(mc);
 				abandonTarget(); // aimed at it this long and it still has not broken
 				return;
 			}
+			BlockSkips.digging(target);
 			// Hold the attack key and let vanilla do the digging rather than calling
 			// continueDestroyBlock ourselves. Vanilla runs continueAttack every tick from
 			// the key state: with the key up it calls stopDestroyBlock (costing the first
@@ -242,7 +283,7 @@ public class AutoMiner extends Feature {
 		approachTicks = 0;
 		approaching = false;
 		filterReported = false;
-		unreachable.clear();
+		BlockSkips.arm(enabled());
 		rotations.stop();
 		Minecraft mc = Minecraft.getInstance();
 		attackKey.release(mc.options);
@@ -257,25 +298,28 @@ public class AutoMiner extends Feature {
 		attackKey.set(mc.options.keyAttack, false);
 		mc.gameMode.stopDestroyBlock();
 		walker.release(mc.options);
+		BlockSkips.digging(null);
 	}
 
 	/** Skip this block for a while and take another; every caller is a dead end. */
 	private void abandonTarget() {
-		unreachable.put(target, System.currentTimeMillis() + UNREACHABLE_TTL_MS);
+		BlockSkips.skip(target, UNREACHABLE_TTL_MS);
 		target = null;
 		approaching = false;
 		rotations.stop();
 	}
 
-	private void expireUnreachable() {
-		long now = System.currentTimeMillis();
-		unreachable.values().removeIf(expiry -> expiry <= now);
-	}
-
-	/** Still worth digging: on the filter, and something that can actually break. */
+	/**
+	 * Still worth digging: on the filter, breakable, and not skipped. The last
+	 * test is the one that catches a block the server turned to bedrock, which
+	 * the client state may not show for another round trip; running it here means
+	 * a target that dies mid-dig is dropped on the tick the packet lands, and the
+	 * caller's idle() lets go of attack before anything else is aimed at.
+	 */
 	private boolean matches(Minecraft mc, BlockPos pos) {
 		return blocks.contains(mc.level.getBlockState(pos).getBlock())
-				&& !MinerTargeting.unbreakable(mc, pos);
+				&& !MinerTargeting.unbreakable(mc, pos)
+				&& !BlockSkips.skipped(pos);
 	}
 
 	/** V5's vein movement: keep walking toward an out-of-reach target while aiming at it. */
@@ -345,9 +389,10 @@ public class AutoMiner extends Feature {
 	}
 
 	private void nextTarget(Minecraft mc) {
-		BlockPos best = bestInRadius(mc, mc.player.blockInteractionRange());
+		BlockPos best = bestInRadius(mc, mc.player.blockInteractionRange(), BlockSkips.positions());
 		if (best == null && approachWalk.get()) {
-			best = bestInRadius(mc, approachRadius.get()); // out of reach; walk into range of it
+			// out of reach; walk into range of it
+			best = bestInRadius(mc, approachRadius.get(), BlockSkips.positions());
 		}
 
 		target = best;
@@ -357,15 +402,31 @@ public class AutoMiner extends Feature {
 		approachTicks = 0;
 		approaching = false;
 		if (best != null) {
+			diggingBudget = diggingBudget(mc, best);
 			rotations.start(MinerTargeting.aimPoint(mc, best));
 		} else {
 			rotations.stop();
 		}
 	}
 
+	/**
+	 * How long to keep the crosshair on a block before deciding the server is
+	 * refusing it. Scaled to what the client itself thinks the block needs, so
+	 * one constant does not have to be both short enough to abandon bedrock
+	 * quickly and long enough to finish obsidian. The estimate is the client's,
+	 * which a server is free to disagree with in either direction; the slack and
+	 * the floor absorb that, and guessing low only costs one re-pick.
+	 */
+	private static int diggingBudget(Minecraft mc, BlockPos pos) {
+		float perTick = mc.level.getBlockState(pos).getDestroyProgress(mc.player, mc.level, pos);
+		// zero means it can never break here — the floor is then the whole budget
+		int ticks = perTick <= 0 ? 0 : Mth.ceil(1 / perTick);
+		return Math.max(MIN_DIGGING_TICKS, ticks * DIGGING_SLACK);
+	}
+
 	/** Cheapest block of any filtered type within {@code radius} of the eye, or null. */
 	// ponytail: one scan per filtered type; filters hold a handful of ores, not the registry
-	private BlockPos bestInRadius(Minecraft mc, double radius) {
+	private BlockPos bestInRadius(Minecraft mc, double radius, Set<BlockPos> excluded) {
 		Vec3 eye = mc.player.getEyePosition();
 		Vec3 look = mc.player.getLookAngle();
 
@@ -377,7 +438,7 @@ public class AutoMiner extends Feature {
 			if (MinerTargeting.unbreakable(mc, type)) {
 				continue;
 			}
-			BlockPos pos = MinerTargeting.best(mc, type, radius, unreachable.keySet());
+			BlockPos pos = MinerTargeting.best(mc, type, radius, excluded);
 			if (pos == null) {
 				continue;
 			}

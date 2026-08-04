@@ -1,10 +1,13 @@
 package dev.hinekora.mixin.client;
 
+import dev.hinekora.feature.mining.BlockSkips;
 import dev.hinekora.safety.Watchdog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
@@ -20,10 +23,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Locale;
 
 /**
- * Feeds the {@link Watchdog} the packet-level signals a staff check produces.
- * Every handler here runs first on the netty thread, where it re-queues onto
- * the main thread and throws; the isSameThread guards keep all of our work —
- * including touching our own fields — on the main thread, where reading
+ * Feeds the {@link Watchdog} the packet-level signals a staff check produces,
+ * and {@link BlockSkips} the server's block changes before the client world has
+ * them. Every handler here runs first on the netty thread, where it re-queues
+ * onto the main thread and throws; the isSameThread guards keep all of our work
+ * — including touching our own fields — on the main thread, where reading
  * player state is safe and there is no cross-thread race.
  */
 @Mixin(ClientPacketListener.class)
@@ -122,6 +126,27 @@ public abstract class ClientPacketListenerMixin {
 	private void hinekora$onRespawn(ClientboundRespawnPacket packet, CallbackInfo ci) {
 		if (Minecraft.getInstance().isSameThread()) {
 			Watchdog.grace();
+		}
+	}
+
+	/**
+	 * Single-block changes: the packet Skyblock's ore regeneration arrives on.
+	 * Read at HEAD, ahead of the world write vanilla may defer behind a pending
+	 * break prediction — the deferral is what makes reading the client world
+	 * too late for the one position the miner cares about.
+	 */
+	@Inject(method = "handleBlockUpdate", at = @At("HEAD"))
+	private void hinekora$onBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			BlockSkips.serverUpdate(packet.getPos(), packet.getBlockState());
+		}
+	}
+
+	/** The same changes batched per section, which is how a collapsing vein arrives. */
+	@Inject(method = "handleChunkBlocksUpdate", at = @At("HEAD"))
+	private void hinekora$onSectionBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			packet.runUpdates(BlockSkips::serverUpdate);
 		}
 	}
 }
