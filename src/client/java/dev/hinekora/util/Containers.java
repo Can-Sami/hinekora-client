@@ -32,6 +32,17 @@ public final class Containers {
 		return slot >= 0 && slot < menu.slots.size() ? menu.getSlot(slot).getItem() : ItemStack.EMPTY;
 	}
 
+	/**
+	 * True if the slot belongs to the opened container rather than to the
+	 * player's own inventory. Slot indices are only meaningful relative to a
+	 * menu's size, so a hardcoded index taken from a six-row layout lands in
+	 * the player's backpack on a smaller one — never click a slot without this.
+	 */
+	public static boolean isContainerSlot(Minecraft mc, AbstractContainerMenu menu, int slot) {
+		return slot >= 0 && slot < menu.slots.size()
+				&& menu.getSlot(slot).container != mc.player.getInventory();
+	}
+
 	/** Index of the first slot whose item name contains the text, or -1. */
 	public static int findByName(AbstractContainerMenu menu, String contains) {
 		String needle = contains.toLowerCase();

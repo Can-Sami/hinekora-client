@@ -30,7 +30,6 @@ public class AutoHarp extends Feature {
 	/** Melody's board is a 6-row chest; the seven keys sit in the fifth row. */
 	private static final int FIRST_KEY_SLOT = 37;
 	private static final int KEYS = 7;
-	private static final int CHEST_SLOTS = 54;
 	/** Width of the random window above the reaction floor. */
 	private static final long CLICK_SPREAD_MS = 70;
 	/** Slots per chest row; the note heading for a key is one row above it. */
@@ -56,7 +55,9 @@ public class AutoHarp extends Feature {
 			return;
 		}
 		AbstractContainerMenu menu = screen.getMenu();
-		if (menu.slots.size() < CHEST_SLOTS) {
+		// slots.size() counts the player's own 36 slots too, so a size check alone
+		// would pass on a smaller chest whose slot 43 is the player's backpack
+		if (!Containers.isContainerSlot(mc, menu, FIRST_KEY_SLOT + KEYS - 1)) {
 			return;
 		}
 
