@@ -16,8 +16,15 @@ import java.util.function.Predicate;
 
 /** Finding things to aim at: blocks to break, entities to hit, points to look at. */
 public final class Targets {
-	/** Sample offsets across a block face, from the middle outward. */
-	private static final double[] FACE_SAMPLES = { 0.5, 0.3, 0.7, 0.15, 0.85 };
+	/**
+	 * Sample offsets across a block face, from the middle outward. Kept to three
+	 * per axis because the miner now rays every candidate it ranks: a visible
+	 * block is found on the first sample either way, while a buried one costs the
+	 * whole sweep, and that worst case is the one multiplied by the candidate
+	 * budget. A denser grid only buys sliver-thin gaps, which are exactly the
+	 * targets the stability check throws away again.
+	 */
+	private static final double[] FACE_SAMPLES = { 0.5, 0.25, 0.75 };
 
 	private Targets() {
 	}

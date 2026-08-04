@@ -7,6 +7,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -21,21 +26,32 @@ import java.util.Set;
 public final class MinerTargeting {
 	/** Eye drift sampled by {@link #stability}, in blocks: about one walking wobble. */
 	private static final double JITTER = 0.18;
+	/**
+	 * How many cost-ranked candidates get a visibility ray before the scan gives
+	 * up. Rays are the expensive part, and the block worth mining is nearly
+	 * always near the front of the ranking; this bounds a fully buried vein.
+	 */
+	private static final int VISIBILITY_BUDGET = 12;
+	/** Fraction of jittered eye positions that must still see a block to prefer it. */
+	private static final double STABLE_ENOUGH = 0.5;
 
 	private MinerTargeting() {
 	}
 
 	/**
-	 * The cheapest block of {@code type} within {@code radius} of the eye, or
-	 * null if there is none. Cost is {@link Targets#cost}, which weights camera
-	 * swing far above distance, so consecutive targets need only small turns.
-	 * Anything in {@code excluded} or {@link #unbreakable} is skipped.
+	 * The cheapest block of {@code type} within {@code radius} that the player
+	 * can actually see, or null. Cost is {@link Targets#cost}, which weights
+	 * camera swing far above distance, so consecutive targets need only small
+	 * turns. Anything in {@code excluded} or {@link #unbreakable} is skipped.
 	 *
-	 * <p>Every survivor is scored rather than the first handful: the scan walks
-	 * the box from its lowest corner, so capping it would always keep the
-	 * candidates on one side of the player and pick from those regardless of
-	 * where they are looking. The two rejections ahead of the state lookup are
-	 * what keep this cheap.
+	 * <p>Cost alone would happily choose a block sealed behind another one: it
+	 * is close and barely off the crosshair, so it scores well, and the miner
+	 * then aims at a face it cannot touch and holds attack on whatever the
+	 * crosshair really finds. Only a ray from the eye answers that, so the scan
+	 * scores everything cheaply, then walks the results in cost order and
+	 * returns the first that a ray can reach — the good pick is usually the
+	 * first or second, and a fully buried vein costs the budget once rather
+	 * than a raycast per block in the box.
 	 */
 	public static BlockPos best(Minecraft mc, Block type, double radius, Set<BlockPos> excluded) {
 		LocalPlayer player = mc.player;
@@ -45,8 +61,8 @@ public final class MinerTargeting {
 		double radiusSq = radius * radius;
 		BlockPos base = BlockPos.containing(eye);
 
-		BlockPos best = null;
-		double bestCost = Double.MAX_VALUE;
+		List<BlockPos> candidates = new ArrayList<>();
+		Map<BlockPos, Double> costs = new HashMap<>();
 		for (BlockPos pos : BlockPos.betweenClosed(base.offset(-r, -r, -r), base.offset(r, r, r))) {
 			Vec3 center = Vec3.atCenterOf(pos);
 			// cheapest rejections first; the state lookup is the expensive one
@@ -56,13 +72,34 @@ public final class MinerTargeting {
 					|| unbreakable(mc, pos)) {
 				continue;
 			}
-			double cost = Targets.cost(eye, look, center, 0);
-			if (cost < bestCost) {
-				bestCost = cost;
-				best = pos.immutable();
+			BlockPos at = pos.immutable();
+			candidates.add(at);
+			costs.put(at, Targets.cost(eye, look, center, 0));
+		}
+		candidates.sort(Comparator.comparingDouble(costs::get));
+
+		BlockPos sliver = null;
+		int checked = 0;
+		for (BlockPos pos : candidates) {
+			if (++checked > VISIBILITY_BUDGET) {
+				break;
+			}
+			Vec3 point = Targets.visiblePoint(mc, pos);
+			if (point == null) {
+				continue;
+			}
+			// A block visible only through a gap loses line of sight the moment the
+			// player drifts, and the miner answers that with a re-aim that costs the
+			// dig its progress. Prefer one held in view; take the sliver only if the
+			// budget turns up nothing better.
+			if (stability(mc, pos, point) >= STABLE_ENOUGH) {
+				return pos;
+			}
+			if (sliver == null) {
+				sliver = pos;
 			}
 		}
-		return best;
+		return sliver;
 	}
 
 	/**
@@ -120,8 +157,12 @@ public final class MinerTargeting {
 	 * chosen target once rather than every candidate every tick.
 	 */
 	public static double stability(Minecraft mc, BlockPos pos) {
+		return stability(mc, pos, aimPoint(mc, pos));
+	}
+
+	/** The same test against a point already found, so a caller pays for it once. */
+	public static double stability(Minecraft mc, BlockPos pos, Vec3 point) {
 		Vec3 eye = mc.player.getEyePosition();
-		Vec3 point = aimPoint(mc, pos);
 		int visible = 0;
 		for (int corner = 0; corner < 4; corner++) {
 			double x = (corner & 1) == 0 ? JITTER : -JITTER;
