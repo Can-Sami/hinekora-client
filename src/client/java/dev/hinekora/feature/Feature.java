@@ -5,17 +5,25 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
- * A toggleable client-side feature. Subclasses implement per-tick behavior;
- * keybind registration and toggle feedback are handled here and in HinekoraClient.
+ * A toggleable client-side feature. Subclasses implement per-tick behavior and
+ * declare their settings with {@link #boolSetting}/{@link #numSetting}; keybind
+ * registration, toggle feedback and the settings menu are handled elsewhere.
  */
 public abstract class Feature {
 	private final String name;
+	private final String description;
 	private final KeyMapping keybind;
+	private final List<Setting<?>> settings = new ArrayList<>();
 	private boolean enabled;
 
-	protected Feature(String name, int defaultKey) {
+	protected Feature(String name, String description, int defaultKey) {
 		this.name = name;
+		this.description = description;
 		// ponytail: vanilla MISC category; make a custom "Hinekora" category once there are enough features
 		this.keybind = new KeyMapping(
 				"key.hinekora." + name.toLowerCase().replace(' ', '_'),
@@ -26,6 +34,28 @@ public abstract class Feature {
 
 	public String name() {
 		return name;
+	}
+
+	/** One short line describing what the feature does; shown in the menu. */
+	public String description() {
+		return description;
+	}
+
+	public List<Setting<?>> settings() {
+		return Collections.unmodifiableList(settings);
+	}
+
+	protected Setting.Bool boolSetting(String name, String description, boolean defaultValue) {
+		Setting.Bool setting = new Setting.Bool(name, description, defaultValue);
+		settings.add(setting);
+		return setting;
+	}
+
+	protected Setting.Num numSetting(String name, String description, double defaultValue,
+			double min, double max, double step, String unit) {
+		Setting.Num setting = new Setting.Num(name, description, defaultValue, min, max, step, unit);
+		settings.add(setting);
+		return setting;
 	}
 
 	public KeyMapping keybind() {

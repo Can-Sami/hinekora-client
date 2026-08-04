@@ -1,6 +1,7 @@
 package dev.hinekora.feature.fishing;
 
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.Setting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
@@ -20,8 +21,10 @@ import java.util.concurrent.ThreadLocalRandom;
 public class AutoFisher extends Feature {
 	private static final double MARKER_RANGE = 3.5;
 	private static final String BITE_MARKER = "!!!";
-	/** Give up and recast if nothing bites; longest SkyBlock wait is ~30s. Raise if you fish slow. */
-	private static final int STALL_TICKS = 20 * 40;
+
+	/** Longest SkyBlock wait is ~30s; raise if you fish somewhere slower. */
+	private final Setting.Num stallSeconds = numSetting("Stall timeout",
+			"Reel in and recast if nothing bites for this long", 40, 10, 90, 5, "s");
 
 	private enum State { WAITING, BITTEN }
 
@@ -32,7 +35,7 @@ public class AutoFisher extends Feature {
 	private boolean started;
 
 	public AutoFisher() {
-		super("AutoFish", GLFW.GLFW_KEY_O);
+		super("AutoFish", "Reels in on the bite marker and recasts", GLFW.GLFW_KEY_O);
 	}
 
 	@Override
@@ -62,7 +65,7 @@ public class AutoFisher extends Feature {
 					ticksWaiting = 0;
 					// 1 tick (50ms, the tick clock's floor) reaction; 1 in 10 a slower 100-200ms
 					cooldown = ThreadLocalRandom.current().nextInt(10) == 0 ? between(2, 4) : 1;
-				} else if (started && (hook.getHookedIn() != null || ++ticksWaiting > STALL_TICKS)) {
+				} else if (started && (hook.getHookedIn() != null || ++ticksWaiting > stallSeconds.get() * 20)) {
 					// snagged a mob, or landed somewhere nothing will ever bite: reel in and retry
 					useRod(mc);
 					ticksWaiting = 0;
