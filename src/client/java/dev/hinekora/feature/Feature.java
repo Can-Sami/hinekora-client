@@ -17,12 +17,14 @@ import java.util.List;
 public abstract class Feature {
 	private final String name;
 	private final String description;
+	private final Category category;
 	private final KeyMapping keybind;
 	private final List<Setting<?>> settings = new ArrayList<>();
 	private boolean enabled;
 
-	protected Feature(String name, String description, int defaultKey) {
+	protected Feature(String name, Category category, String description, int defaultKey) {
 		this.name = name;
+		this.category = category;
 		this.description = description;
 		// ponytail: vanilla MISC category; make a custom "Hinekora" category once there are enough features
 		this.keybind = new KeyMapping(
@@ -34,6 +36,10 @@ public abstract class Feature {
 
 	public String name() {
 		return name;
+	}
+
+	public Category category() {
+		return category;
 	}
 
 	/** One short line describing what the feature does; shown in the menu. */
@@ -81,6 +87,16 @@ public abstract class Feature {
 	 */
 	public boolean drivesView() {
 		return false;
+	}
+
+	/**
+	 * Whether this feature acts in the world on the player's behalf. Purely
+	 * visual features override this to false: they send nothing a server could
+	 * see, so they must not arm the staff-check watchdog and must survive the
+	 * stand-down that a world change or a suspected check triggers.
+	 */
+	public boolean automates() {
+		return true;
 	}
 
 	/** Called every client tick while enabled; mc.player, mc.level and mc.gameMode are non-null. */

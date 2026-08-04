@@ -2,8 +2,15 @@ package dev.hinekora;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.combat.AutoAttack;
+import dev.hinekora.feature.combat.AutoClicker;
+import dev.hinekora.feature.farming.AutoFarmer;
 import dev.hinekora.feature.fishing.AutoFisher;
 import dev.hinekora.feature.mining.AutoMiner;
+import dev.hinekora.feature.qol.InventoryWalk;
+import dev.hinekora.feature.skills.AutoHarp;
+import dev.hinekora.feature.visual.EntityEsp;
+import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.gui.HinekoraScreen;
 import dev.hinekora.safety.Watchdog;
 import net.fabricmc.api.ClientModInitializer;
@@ -17,23 +24,46 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 
 public class HinekoraClient implements ClientModInitializer {
 	public static final String MOD_ID = "hinekora";
 	private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
-	public static final List<Feature> FEATURES = List.of(new AutoFisher(), new AutoMiner());
+	/** Sorted by category so the menu's grouped sidebar can walk them in order. */
+	public static final List<Feature> FEATURES = Stream.of(
+					new AutoMiner(),
+					new AutoFarmer(),
+					new AutoFisher(),
+					new AutoAttack(),
+					new AutoClicker(),
+					new EntityEsp(),
+					new StatusHud(),
+					new AutoHarp(),
+					new InventoryWalk())
+			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))
+			.toList();
 	public static final KeyMapping MENU_KEY = new KeyMapping(
 			"key.hinekora.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, KeyMapping.Category.MISC);
 
 	/** Hypixel swaps worlds over one connection, so track level identity, not disconnects. */
 	private Object lastLevel;
 
-	/** Force every feature off. Idempotent, so overlapping stand-down paths can't re-enable one. */
+	/**
+	 * Force every acting feature off. Idempotent, so overlapping stand-down paths
+	 * can't re-enable one. Purely visual features are left alone: a lobby warp
+	 * shouldn't switch the user's HUD off, and they act on nothing anyway.
+	 */
 	private static void disableAll(net.minecraft.client.Minecraft mc) {
 		for (Feature feature : FEATURES) {
-			if (feature.enabled()) {
-				feature.toggle(mc);
+			if (feature.enabled() && feature.automates()) {
+				try {
+					feature.toggle(mc);
+				} catch (Exception e) {
+					// one feature's reset must not strand the rest of the list enabled
+					LOGGER.error("Feature {} threw while standing down", feature.name(), e);
+				}
 			}
 		}
 	}
@@ -43,9 +73,11 @@ public class HinekoraClient implements ClientModInitializer {
 		HinekoraConfig.load(FEATURES);
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
+		StatusHud.register(); // the HUD layer must be registered once, at init
 
 		// an armed feature must not carry over into the next world or server
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> disableAll(client));
+		// this event fires on the netty thread; feature state is client-thread-owned
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> disableAll(client)));
 		// a teleport the user asked for themselves is not a staff check
 		ClientSendMessageEvents.COMMAND.register(command -> Watchdog.grace());
 

@@ -115,7 +115,7 @@ public final class Watchdog {
 			// exonerated if a world change, death or user command landed during the delay
 			if (graceUntil <= triggeredAt && armed()) {
 				for (Feature feature : HinekoraClient.FEATURES) {
-					if (feature.enabled()) {
+					if (feature.enabled() && feature.automates()) {
 						feature.toggle(mc);
 					}
 				}
@@ -156,9 +156,10 @@ public final class Watchdog {
 		announced.retainAll(inRange); // left the area: announce them again if they come back
 	}
 
+	/** True only while something is acting in the world; a HUD must not arm the alarm. */
 	private static boolean armed() {
 		for (Feature feature : HinekoraClient.FEATURES) {
-			if (feature.enabled()) {
+			if (feature.enabled() && feature.automates()) {
 				return true;
 			}
 		}

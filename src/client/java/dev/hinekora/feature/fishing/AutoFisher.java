@@ -1,6 +1,7 @@
 package dev.hinekora.feature.fishing;
 
 import dev.hinekora.HinekoraClient;
+import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
@@ -52,7 +53,7 @@ public class AutoFisher extends Feature {
 	private long nextDriftAt;
 
 	public AutoFisher() {
-		super("AutoFish", "Reels in on the bite marker and recasts", GLFW.GLFW_KEY_O);
+		super("AutoFish", Category.FISHING, "Reels in on the bite marker and recasts", GLFW.GLFW_KEY_O);
 	}
 
 	@Override

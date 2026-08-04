@@ -3,6 +3,7 @@ package dev.hinekora.gui;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import dev.hinekora.HinekoraClient;
 import dev.hinekora.HinekoraConfig;
+import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Setting;
 import net.fabricmc.loader.api.FabricLoader;
@@ -18,6 +19,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -45,6 +47,8 @@ public class HinekoraScreen extends Screen {
 	private static final int SIDEBAR_W = 112;
 	private static final int PAD = 10;
 	private static final int FEATURE_ROW_H = 20;
+	/** Height of a category heading row in the sidebar. */
+	private static final int CATEGORY_H = 14;
 	private static final int BOOL_ROW_H = 20;
 	private static final int NUM_ROW_H = 27;
 	private static final long OPEN_MS = 130;
@@ -199,10 +203,15 @@ public class HinekoraScreen extends Screen {
 		int x = panelX() + 5;
 		int rowW = SIDEBAR_W - 10;
 		int y = body.y + 5 - (int) sidebarScroll;
-		sidebarContentH = features.size() * FEATURE_ROW_H + 10;
+		Category heading = null;
 
 		for (int i = 0; i < features.size(); i++) {
 			Feature feature = features.get(i);
+			if (feature.category() != heading) {
+				heading = feature.category();
+				g.text(font, heading.label.toUpperCase(Locale.ROOT), x + 6, y + 3, faded(FAINT), false);
+				y += CATEGORY_H;
+			}
 			Rect row = new Rect(x, y, rowW, FEATURE_ROW_H - 2);
 			boolean hovered = hovering(row, mouseX, mouseY);
 			boolean isSelected = i == selected;
@@ -226,6 +235,7 @@ public class HinekoraScreen extends Screen {
 			}, null, 0, 0));
 			y += FEATURE_ROW_H;
 		}
+		sidebarContentH = y + (int) sidebarScroll - body.y + 5;
 	}
 
 	private void drawDetail(GuiGraphicsExtractor g, int mouseX, int mouseY) {

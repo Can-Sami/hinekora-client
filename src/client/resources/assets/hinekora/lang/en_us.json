@@ -1,5 +1,12 @@
 {
-	"key.hinekora.autofish": "Toggle AutoFish",
+	"key.hinekora.menu": "Open Hinekora Menu",
 	"key.hinekora.automine": "Toggle AutoMine",
-	"key.hinekora.menu": "Open Hinekora Menu"
+	"key.hinekora.autofarm": "Toggle AutoFarm",
+	"key.hinekora.autofish": "Toggle AutoFish",
+	"key.hinekora.autoattack": "Toggle AutoAttack",
+	"key.hinekora.autoclick": "Toggle AutoClick",
+	"key.hinekora.entityesp": "Toggle Entity ESP",
+	"key.hinekora.statushud": "Toggle Status HUD",
+	"key.hinekora.autoharp": "Toggle AutoHarp",
+	"key.hinekora.inventorywalk": "Toggle Inventory Walk"
 }

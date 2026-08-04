@@ -1,5 +1,6 @@
 package dev.hinekora.feature.mining;
 
+import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
@@ -61,7 +62,7 @@ public class AutoMiner extends Feature {
 	private boolean approaching;
 
 	public AutoMiner() {
-		super("AutoMine", "Digs every block of the armed type around you", GLFW.GLFW_KEY_I);
+		super("AutoMine", Category.MINING, "Digs every block of the armed type around you", GLFW.GLFW_KEY_I);
 	}
 
 	@Override
