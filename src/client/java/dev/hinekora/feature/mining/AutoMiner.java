@@ -19,6 +19,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Basic auto-miner ported from V5's mining loop: rotation, strafing and mining
@@ -37,6 +38,11 @@ import java.util.Map;
  * server measures it so a target never flickers in and out of range while the
  * player stands still, and no target is held forever — every one of them is on
  * a clock.
+ * <p>
+ * Nothing unbreakable is ever seeded, chosen or held: on servers that regenerate
+ * a mined ore as bedrock and collapse its neighbours, the block under the
+ * crosshair can turn into something no player can break at any moment, and
+ * holding attack on it would stall the miner for a whole target timeout.
  */
 public class AutoMiner extends Feature {
 	/** Ticks staring at a block we can't hit before re-picking the point we aim at. */
@@ -50,13 +56,19 @@ public class AutoMiner extends Feature {
 	/** Give up on an approach walk that hasn't gotten the block in reach by then. */
 	private static final int APPROACH_TIMEOUT_TICKS = 100;
 	/**
-	 * How long one target may live before it is dropped whatever it is doing.
-	 * Nothing else abandons a block the crosshair is sitting on, so a block that
-	 * cannot break — wrong tool, a server that refuses it, dig progress the server
-	 * keeps resetting — used to hold the miner forever. Long enough that a legit
-	 * slow block (obsidian with a diamond pickaxe is ~190 ticks) still finishes.
+	 * How long a target may be held WITHOUT the crosshair ever reaching it. Time
+	 * spent actually digging does not count: abandoning a slow block mid-dig would
+	 * throw its progress away and re-pick it from zero, so a hard enough block
+	 * could never finish. This is the give-up for a block we cannot get onto.
 	 */
 	private static final int TARGET_TIMEOUT_TICKS = 300;
+	/**
+	 * A hard ceiling on one block, counted only while the crosshair is on it.
+	 * Well past any real block, so it only fires when the server is refusing the
+	 * break (a protected region) while the client still thinks it is breakable —
+	 * the one case the unbreakable test cannot see from the client's state.
+	 */
+	private static final int DIGGING_TIMEOUT_TICKS = 600;
 	/**
 	 * How long a block stays skipped. Permanent skips accumulate until the miner
 	 * has blacklisted a whole vein it could have finished; the world moves (blocks
@@ -81,13 +93,17 @@ public class AutoMiner extends Feature {
 	/** Blocks we aimed at and still couldn't hit, mapped to when they stop being skipped. */
 	private final Map<BlockPos, Long> unreachable = new HashMap<>();
 	private BlockPos target;
-	/** Ticks the current target has been held, whatever it is doing. */
+	/** Ticks the current target has been held without the crosshair reaching it. */
 	private int targetTicks;
+	/** Ticks spent with the crosshair on the current target, i.e. actually digging. */
+	private int diggingTicks;
 	private int blockedTicks;
 	private int strafeTicks;
 	private int approachTicks;
 	/** True while the walker is being used to close distance, not to sidestep. */
 	private boolean approaching;
+	/** Whether the filter has been checked for entries that can never break. */
+	private boolean filterReported;
 
 	public AutoMiner() {
 		super("AutoMine", Category.MINING, "Digs every block on the filter list around you", GLFW.GLFW_KEY_I);
@@ -109,13 +125,21 @@ public class AutoMiner extends Feature {
 			idle(mc);
 			return;
 		}
+		if (!filterReported) {
+			filterReported = true;
+			reportUnbreakableFilter(mc);
+		}
 
 		expireUnreachable();
 
 		if (target == null || !matches(mc, target)) {
+			// The block may have just regenerated into bedrock or collapsed with a
+			// neighbour, so let go of attack before picking again: vanilla's
+			// continueAttack digs whatever the crosshair finds while the key is
+			// down, and one tick of holding it too long digs the wrong block.
+			idle(mc);
 			nextTarget(mc);
 			if (target == null) {
-				idle(mc);
 				return;
 			}
 		}
@@ -144,23 +168,31 @@ public class AutoMiner extends Feature {
 			walker.release(mc.options);
 		}
 
-		// Keep tracking the aim point even while the block is breaking. Vanilla's
-		// continueAttack calls stopDestroyBlock — wiping all accumulated dig
-		// progress — on any tick the crosshair is not on the block, so what matters
-		// is that it never leaves: a camera parked on a fixed world point slides
-		// off the block as soon as the player drifts (mob push, the walker, a
-		// server position correction), and the miner then ping-pongs on/off target
-		// and never finishes a block. The controller steps toward a point on the
-		// block's own face and cannot overshoot, so a step can only keep the
-		// crosshair there, and its deadzone means a settled aim emits nothing at
-		// all rather than demanding a pixel-perfect match every tick.
-		rotations.tick(player);
-
+		// The target stays live the whole time the block is breaking, so the per-frame
+		// driver keeps tracking the aim point. Vanilla's continueAttack calls
+		// stopDestroyBlock — wiping all accumulated dig progress — on any tick the
+		// crosshair is not on the block, so what matters is that it never leaves: a
+		// camera parked on a fixed world point slides off the block as soon as the
+		// player drifts (mob push, the walker, a server position correction), and the
+		// miner then ping-pongs on/off target and never finishes a block. The
+		// controller cannot overshoot, so a step can only keep the crosshair there,
+		// and its deadzone emits nothing at all once settled rather than jittering
+		// the aim a GCD unit back and forth every frame.
 		if (crosshairOn(mc, target)) {
 			if (walker.walking()) {
 				walker.release(mc.options); // sidestep worked, we can see it now
 			}
 			blockedTicks = 0;
+			// This is the productive case, so it must not count against the timeout:
+			// a slow block would otherwise be abandoned with its progress thrown away
+			// and re-picked from zero, forever on a hard enough one. The timeout is
+			// there for a target we cannot get onto, not one we are actively digging.
+			targetTicks = 0;
+			if (++diggingTicks > DIGGING_TIMEOUT_TICKS) {
+				idle(mc);
+				abandonTarget(); // aimed at it this long and it still has not broken
+				return;
+			}
 			// Hold the attack key and let vanilla do the digging rather than calling
 			// continueDestroyBlock ourselves. Vanilla runs continueAttack every tick from
 			// the key state: with the key up it calls stopDestroyBlock (costing the first
@@ -204,10 +236,12 @@ public class AutoMiner extends Feature {
 	protected void onToggle() {
 		target = null;
 		targetTicks = 0;
+		diggingTicks = 0;
 		blockedTicks = 0;
 		strafeTicks = 0;
 		approachTicks = 0;
 		approaching = false;
+		filterReported = false;
 		unreachable.clear();
 		rotations.stop();
 		Minecraft mc = Minecraft.getInstance();
@@ -238,8 +272,10 @@ public class AutoMiner extends Feature {
 		unreachable.values().removeIf(expiry -> expiry <= now);
 	}
 
+	/** Still worth digging: on the filter, and something that can actually break. */
 	private boolean matches(Minecraft mc, BlockPos pos) {
-		return blocks.contains(mc.level.getBlockState(pos).getBlock());
+		return blocks.contains(mc.level.getBlockState(pos).getBlock())
+				&& !MinerTargeting.unbreakable(mc, pos);
 	}
 
 	/** V5's vein movement: keep walking toward an out-of-reach target while aiming at it. */
@@ -248,7 +284,6 @@ public class AutoMiner extends Feature {
 		attackKey.set(mc.options.keyAttack, false); // nothing in reach to be digging at
 		mc.gameMode.stopDestroyBlock();
 		approaching = true;
-		rotations.tick(player);
 		walker.walkTo(Vec3.atCenterOf(target), false);
 		walker.tick(player, mc.options);
 		if (++approachTicks > APPROACH_TIMEOUT_TICKS) {
@@ -275,11 +310,38 @@ public class AutoMiner extends Feature {
 		if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
 			return false;
 		}
-		Block block = mc.level.getBlockState(hit.getBlockPos()).getBlock();
+		BlockPos pos = hit.getBlockPos();
+		Block block = mc.level.getBlockState(pos).getBlock();
+		// A mined ore stands as bedrock until it regenerates, and seeding that
+		// would pin a block nothing can break onto the filter permanently — after
+		// which the miner aims at bedrock and looks broken while behaving.
+		if (MinerTargeting.unbreakable(mc, pos)) {
+			say(mc, block.getName().getString() + " can't be mined — look at an ore, not the bedrock it left");
+			return false;
+		}
 		blocks.get().add(block);
-		mc.player.sendOverlayMessage(Component.literal(
-				"Hinekora ▸ AutoMine: added " + block.getName().getString() + " to Blocks"));
+		say(mc, "added " + block.getName().getString() + " to Blocks");
 		return true;
+	}
+
+	/**
+	 * Name every filter entry that can never break. Targeting skips them anyway,
+	 * but a miner that silently does nothing reads as broken, and quietly editing
+	 * a saved filter the user cannot see change is worse than telling them. Said
+	 * once per enable rather than per tick, since it asks them to open the menu.
+	 */
+	private void reportUnbreakableFilter(Minecraft mc) {
+		String names = blocks.get().stream()
+				.filter(block -> MinerTargeting.unbreakable(mc, block))
+				.map(block -> block.getName().getString())
+				.collect(Collectors.joining(", "));
+		if (!names.isEmpty()) {
+			say(mc, "skipping " + names + " — can't be mined, remove it in the menu");
+		}
+	}
+
+	private static void say(Minecraft mc, String message) {
+		mc.player.sendOverlayMessage(Component.literal("Hinekora ▸ AutoMine: " + message));
 	}
 
 	private void nextTarget(Minecraft mc) {
@@ -290,6 +352,7 @@ public class AutoMiner extends Feature {
 
 		target = best;
 		targetTicks = 0;
+		diggingTicks = 0;
 		blockedTicks = 0;
 		approachTicks = 0;
 		approaching = false;
@@ -309,6 +372,11 @@ public class AutoMiner extends Feature {
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
 		for (Block type : blocks.get()) {
+			// skip the whole scan for a type that can never break; on Skyblock a
+			// polluted filter would otherwise sweep the radius for bedrock every tick
+			if (MinerTargeting.unbreakable(mc, type)) {
+				continue;
+			}
 			BlockPos pos = MinerTargeting.best(mc, type, radius, unreachable.keySet());
 			if (pos == null) {
 				continue;

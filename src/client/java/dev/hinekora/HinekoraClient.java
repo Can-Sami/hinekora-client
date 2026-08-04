@@ -2,6 +2,7 @@ package dev.hinekora;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.combat.AutoAttack;
 import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
@@ -74,6 +75,7 @@ public class HinekoraClient implements ClientModInitializer {
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
+		Rotations.driveOnFrames(); // one per-frame callback steps every feature's rotation
 
 		// an armed feature must not carry over into the next world or server
 		// this event fires on the netty thread; feature state is client-thread-owned

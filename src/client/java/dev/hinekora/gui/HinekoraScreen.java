@@ -261,6 +261,7 @@ public class HinekoraScreen extends Screen {
 			y += FEATURE_ROW_H;
 		}
 		sidebarContentH = y + (int) sidebarScroll - body.y + 5;
+		sidebarScroll = clampScroll(sidebarScroll, sidebarContentH, body.h);
 	}
 
 	private void drawDetail(GuiGraphicsExtractor g, int mouseX, int mouseY) {
@@ -296,6 +297,7 @@ public class HinekoraScreen extends Screen {
 			};
 		}
 		detailContentH = y - top + 16; // y - top is scroll-independent; +16 = top and bottom pads
+		detailScroll = clampScroll(detailScroll, detailContentH, body.h);
 	}
 
 	private int drawBoolRow(GuiGraphicsExtractor g, Setting.Bool setting, int x, int y, int rowW,
@@ -393,6 +395,16 @@ public class HinekoraScreen extends Screen {
 		search = "";
 		pickerScroll = 0;
 		matchesFor = null;
+		// the rects behind the overlay are no longer reachable, and input queued this
+		// frame is dispatched against whatever list is here — not the one drawn next
+		hits.clear();
+	}
+
+	private void closePicker() {
+		picking = null;
+		// the overlay's rows are gone as of now; a click already queued this frame must
+		// not be matched against them once the panel behind is back in charge
+		hits.clear();
 	}
 
 	/** Blocks whose display name contains the search text, capped and cached per query. */
@@ -400,6 +412,9 @@ public class HinekoraScreen extends Screen {
 		if (search.equals(matchesFor)) {
 			return matches;
 		}
+		// a row that leaves the list stops being drawn, so its hover value would freeze
+		// where it was and the row would come back pre-highlighted under no cursor
+		anim.keySet().removeIf(key -> key instanceof Key k && k.kind().startsWith("pick:"));
 		String needle = search.toLowerCase(Locale.ROOT);
 		List<Block> found = new ArrayList<>();
 		for (Block block : BuiltInRegistries.BLOCK) {
@@ -469,6 +484,17 @@ public class HinekoraScreen extends Screen {
 		g.disableScissor();
 		pickerContentH = y + (int) pickerScroll - listTop + 4; // y - listTop is scroll-independent
 		pickerViewH = listBottom - listTop;
+		pickerScroll = clampScroll(pickerScroll, pickerContentH, pickerViewH);
+	}
+
+	/**
+	 * Keep a scroll offset inside its content. Content can shrink under a fixed
+	 * offset — removing blocks from a filter does exactly that — and without this
+	 * the whole column keeps drawing above the viewport and is scissored away,
+	 * leaving a blank panel whose rows are all outside the clickable body.
+	 */
+	private static double clampScroll(double scroll, int contentH, int viewH) {
+		return Mth.clamp(scroll, 0, Math.max(0, contentH - viewH));
 	}
 
 	private void drawSwitch(GuiGraphicsExtractor g, Rect rect, boolean on, Object animKey) {
@@ -521,7 +547,7 @@ public class HinekoraScreen extends Screen {
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
 		if (picking != null && !pickerCard.contains(event.x(), event.y())) {
-			picking = null; // dismiss the overlay only; the settings screen stays open
+			closePicker(); // dismiss the overlay only; the settings screen stays open
 			return true;
 		}
 		Hit hit = event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT ? hitAt(event.x(), event.y()) : null;
@@ -582,7 +608,7 @@ public class HinekoraScreen extends Screen {
 		if (picking != null) {
 			// swallow everything while typing, or the menu key would close the screen mid-search
 			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-				picking = null;
+				closePicker();
 			} else if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !search.isEmpty()) {
 				search = search.substring(0, search.offsetByCodePoints(search.length(), -1));
 				pickerScroll = 0;

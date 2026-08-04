@@ -87,7 +87,7 @@ public class AutoAttack extends Feature {
 			}
 		}
 
-		aimAt(player);
+		aimAt();
 
 		if (!nextAttack.ready() || (respectCooldown.get() && player.getAttackStrengthScale(0f) < 1.0f)) {
 			return;
@@ -112,15 +112,15 @@ public class AutoAttack extends Feature {
 	 * Track the target's body. The rotation controller aims at a fixed point, so
 	 * a walking mob needs the point re-issued; doing that only once it has drifted
 	 * keeps the curved approach of the first swing instead of restarting it every
-	 * tick, which would flatten the path into a straight line.
+	 * tick, which would flatten the path into a straight line. The stepping itself
+	 * is the per-frame driver's job.
 	 */
-	private void aimAt(LocalPlayer player) {
+	private void aimAt() {
 		Vec3 aim = Targets.aimPoint(target);
 		if (lastAim == null || lastAim.distanceToSqr(aim) > AIM_DRIFT * AIM_DRIFT) {
 			rotations.start(aim);
 			lastAim = aim;
 		}
-		rotations.tick(player);
 	}
 
 	/** Release the view so the feature stops fighting the user's mouse while idle. */

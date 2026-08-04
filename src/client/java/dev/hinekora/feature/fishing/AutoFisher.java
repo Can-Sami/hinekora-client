@@ -63,7 +63,6 @@ public class AutoFisher extends Feature {
 			return;
 		}
 		long now = System.currentTimeMillis();
-		rotations.tick(player); // no-op unless a gaze drift is in progress
 		if (rotations.done(player)) {
 			rotations.stop(); // release the view; a live target would fight the user's mouse
 		}

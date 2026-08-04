@@ -19,8 +19,6 @@ import java.util.Set;
  * block's box the way the server measures it.
  */
 public final class MinerTargeting {
-	/** Enough candidates to pick well; scoring every block in a 12-block box is not free. */
-	private static final int MAX_CANDIDATES = 64;
 	/** Eye drift sampled by {@link #stability}, in blocks: about one walking wobble. */
 	private static final double JITTER = 0.18;
 
@@ -31,11 +29,14 @@ public final class MinerTargeting {
 	 * The cheapest block of {@code type} within {@code radius} of the eye, or
 	 * null if there is none. Cost is {@link Targets#cost}, which weights camera
 	 * swing far above distance, so consecutive targets need only small turns.
-	 * Anything in {@code excluded} is skipped, and scoring stops after
-	 * {@value #MAX_CANDIDATES} candidates so a wide radius costs no more per
-	 * tick than a narrow one.
+	 * Anything in {@code excluded} or {@link #unbreakable} is skipped.
+	 *
+	 * <p>Every survivor is scored rather than the first handful: the scan walks
+	 * the box from its lowest corner, so capping it would always keep the
+	 * candidates on one side of the player and pick from those regardless of
+	 * where they are looking. The two rejections ahead of the state lookup are
+	 * what keep this cheap.
 	 */
-	// ponytail: first 64 in iteration order, not the best 64; good enough while blocks come in veins
 	public static BlockPos best(Minecraft mc, Block type, double radius, Set<BlockPos> excluded) {
 		LocalPlayer player = mc.player;
 		Vec3 eye = player.getEyePosition();
@@ -46,13 +47,13 @@ public final class MinerTargeting {
 
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
-		int scored = 0;
 		for (BlockPos pos : BlockPos.betweenClosed(base.offset(-r, -r, -r), base.offset(r, r, r))) {
 			Vec3 center = Vec3.atCenterOf(pos);
 			// cheapest rejections first; the state lookup is the expensive one
 			if (center.distanceToSqr(eye) > radiusSq
 					|| excluded.contains(pos)
-					|| !mc.level.getBlockState(pos).is(type)) {
+					|| !mc.level.getBlockState(pos).is(type)
+					|| unbreakable(mc, pos)) {
 				continue;
 			}
 			double cost = Targets.cost(eye, look, center, 0);
@@ -60,11 +61,33 @@ public final class MinerTargeting {
 				bestCost = cost;
 				best = pos.immutable();
 			}
-			if (++scored >= MAX_CANDIDATES) {
-				break;
-			}
 		}
 		return best;
+	}
+
+	/**
+	 * Whether nothing a player does can ever break what stands at {@code pos}.
+	 * A negative destroy speed is the game's own definition of that: vanilla's
+	 * getDestroyProgress returns 0 for it, so dig progress never accumulates no
+	 * matter how long the attack key is held. Testing the state rather than the
+	 * block identity covers barriers and command blocks alongside bedrock, and
+	 * catches a block the server made unbreakable in only some of its states.
+	 * <p>
+	 * Skyblock-style servers regenerate a mined ore as bedrock and collapse its
+	 * neighbours with it, so any block — including the one currently being dug —
+	 * can turn unbreakable between two ticks.
+	 */
+	public static boolean unbreakable(Minecraft mc, BlockPos pos) {
+		return mc.level.getBlockState(pos).getDestroySpeed(mc.level, pos) < 0;
+	}
+
+	/**
+	 * The same test for a block type with no position yet, for filter entries.
+	 * The level and position arguments go unused by the default implementation,
+	 * which reads the state's own destroy speed.
+	 */
+	public static boolean unbreakable(Minecraft mc, Block type) {
+		return type.defaultBlockState().getDestroySpeed(mc.level, BlockPos.ZERO) < 0;
 	}
 
 	/**

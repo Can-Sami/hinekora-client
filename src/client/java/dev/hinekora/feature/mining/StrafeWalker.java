@@ -1,5 +1,6 @@
 package dev.hinekora.feature.mining;
 
+import dev.hinekora.util.Keys;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -9,6 +10,12 @@ import net.minecraft.world.phys.Vec3;
  * ported from V5's MINE_STRAFE state. Sneaks the whole way so a mis-aimed walk
  * can't step off a ledge. The keys are relative to the player's yaw, which the
  * rotation controller keeps turning, so they are recomputed every tick.
+ *
+ * <p>Every key goes through {@link Keys}, which only ever clears a key it
+ * pressed itself. Writing the unwanted directions to false directly would
+ * unlatch whatever the player is physically holding — and the client does not
+ * re-latch until they release and press again, so their movement would die
+ * mid-walk, sneak included.
  */
 final class StrafeWalker {
 	/** Close enough to stop; any tighter and the keys chatter on and off. */
@@ -18,10 +25,9 @@ final class StrafeWalker {
 	/** Sneak inside this distance; V5 unsneaks only for large moves (its 5.5 threshold). */
 	private static final double SNEAK_WITHIN = 5.5;
 
+	private final Keys keys = new Keys();
 	private Vec3 target;
 	private boolean sneakAll;
-	/** True only while our own key presses are active, so release() can't eat the player's. */
-	private boolean holding;
 
 	void walkTo(Vec3 destination) {
 		walkTo(destination, true);
@@ -49,12 +55,9 @@ final class StrafeWalker {
 		double dz = target.z - player.getZ();
 		double[] move = project(dx, dz, player.getYRot());
 
-		holding = true;
-		options.keyUp.setDown(move[0] > DEADZONE);
-		options.keyDown.setDown(move[0] < -DEADZONE);
-		options.keyRight.setDown(move[1] > DEADZONE);
-		options.keyLeft.setDown(move[1] < -DEADZONE);
-		options.keyShift.setDown(sneakAll || Math.hypot(dx, dz) <= SNEAK_WITHIN);
+		keys.hold(options, move[0] > DEADZONE, move[0] < -DEADZONE,
+				move[1] > DEADZONE, move[1] < -DEADZONE);
+		keys.sneak(options, sneakAll || Math.hypot(dx, dz) <= SNEAK_WITHIN);
 	}
 
 	/**
@@ -73,14 +76,6 @@ final class StrafeWalker {
 	/** Drop every key we hold. Must run on any exit path or the player walks off on their own. */
 	void release(Options options) {
 		target = null;
-		if (!holding) {
-			return; // keys are the player's own right now; clearing them would freeze manual movement
-		}
-		holding = false;
-		options.keyUp.setDown(false);
-		options.keyDown.setDown(false);
-		options.keyLeft.setDown(false);
-		options.keyRight.setDown(false);
-		options.keyShift.setDown(false);
+		keys.release(options);
 	}
 }
