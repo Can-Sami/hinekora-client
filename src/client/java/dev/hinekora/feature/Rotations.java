@@ -1,4 +1,4 @@
-package dev.hinekora.feature.mining;
+package dev.hinekora.feature;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -13,7 +13,7 @@ import java.util.function.DoubleSupplier;
  * fixed degrees-per-second speed, damping near the target, and a faint
  * sine-curve offset so the path bows instead of tracking a straight line.
  */
-final class Rotations {
+public final class Rotations {
 	private static final double DAMPING_DIST = 60; // start slowing inside this many degrees
 	private static final double DONE_EPSILON = 0.5;
 	private static final double TICK_SECONDS = 0.05;
@@ -25,26 +25,26 @@ final class Rotations {
 	private double initialDistance;
 	private double curveSeed;
 
-	Rotations(DoubleSupplier speed) {
+	public Rotations(DoubleSupplier speed) {
 		this.speed = speed;
 	}
 
-	void start(Vec3 point) {
+	public void start(Vec3 point) {
 		target = point;
 		initialDistance = 0;
 		curveSeed = ThreadLocalRandom.current().nextDouble(Math.PI * 2);
 	}
 
-	void stop() {
+	public void stop() {
 		target = null;
 	}
 
-	boolean done(LocalPlayer player) {
+	public boolean done(LocalPlayer player) {
 		return target != null && distance(deltas(player)) <= DONE_EPSILON;
 	}
 
 	/** Step the player's view toward the target; call once per tick. */
-	void tick(LocalPlayer player) {
+	public void tick(LocalPlayer player) {
 		if (target == null) {
 			return;
 		}

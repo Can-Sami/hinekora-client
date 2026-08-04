@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "dev.hinekora.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"client.ClientPacketListenerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

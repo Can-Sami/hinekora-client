@@ -75,6 +75,14 @@ public abstract class Feature {
 		}
 	}
 
+	/**
+	 * Whether this feature steers the camera while enabled. Two features aiming
+	 * the same view would only fight, so the ones that can yield check this.
+	 */
+	public boolean drivesView() {
+		return false;
+	}
+
 	/** Called every client tick while enabled; mc.player, mc.level and mc.gameMode are non-null. */
 	public abstract void tick(Minecraft mc);
 

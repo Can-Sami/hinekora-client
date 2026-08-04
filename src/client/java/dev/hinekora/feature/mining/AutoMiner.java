@@ -1,6 +1,7 @@
 package dev.hinekora.feature.mining;
 
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -61,6 +62,11 @@ public class AutoMiner extends Feature {
 
 	public AutoMiner() {
 		super("AutoMine", "Digs every block of the armed type around you", GLFW.GLFW_KEY_I);
+	}
+
+	@Override
+	public boolean drivesView() {
+		return true;
 	}
 
 	@Override

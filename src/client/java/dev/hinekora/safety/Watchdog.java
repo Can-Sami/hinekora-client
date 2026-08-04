@@ -1,0 +1,167 @@
+package dev.hinekora.safety;
+
+import dev.hinekora.HinekoraClient;
+import dev.hinekora.feature.Feature;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * Watches for the signals a Hypixel staff check produces — forced camera
+ * rotation, teleport, hotbar slot swap, velocity shove, a real player walking
+ * up — and reacts the way V5's failsafes do: after a randomized human-looking
+ * delay, re-validated at fire time, and never inside the grace window that
+ * follows a world change, death or a command the user typed themselves.
+ * Hard signals disable every feature; a nearby player only alerts.
+ *
+ * <p>The recent-state history exists to exonerate the two big false-positive
+ * classes: a lag rubber-band lands the player back somewhere they just were,
+ * and a server position correction echoes back the rotation the client itself
+ * sent a moment ago, which looks like a forced rotation while our own
+ * controller is mid-turn.
+ */
+public final class Watchdog {
+	private static final long GRACE_MS = 1500;
+	private static final long REACT_MIN_MS = 400;
+	private static final long REACT_MAX_MS = 900;
+	private static final double NEARBY_RADIUS = 6;
+	private static final int NEARBY_SCAN_TICKS = 20;
+	/** Ticks of position/rotation history; ~1s covers any plausible rubber-band. */
+	private static final int HISTORY = 20;
+	/** A teleport landing this close to somewhere we just were is a correction, not a check. */
+	private static final double REBOUND_TOLERANCE = 1.0;
+	/** Rotation echo match tolerance, in degrees. */
+	private static final double ECHO_TOLERANCE = 1.5;
+
+	private static long graceUntil;
+	private static String pending;
+	private static long triggeredAt;
+	private static long reactAt;
+	private static int ticks;
+
+	private static final Vec3[] POSITIONS = new Vec3[HISTORY];
+	private static final float[] YAWS = new float[HISTORY];
+	private static final float[] PITCHES = new float[HISTORY];
+	private static int historyHead;
+	private static int historyCount;
+	/** Players already announced; a familiar neighbor never masks a new arrival. */
+	private static final Set<UUID> announced = new HashSet<>();
+
+	private Watchdog() {
+	}
+
+	/** Any world/server switch is a moment of legitimate forced packets. */
+	public static void onWorldChange() {
+		grace();
+		announced.clear();
+		historyCount = 0;
+		historyHead = 0;
+	}
+
+	/** Death, respawn, or a command the user typed: forced movement is expected. */
+	public static void grace() {
+		graceUntil = System.currentTimeMillis() + GRACE_MS;
+	}
+
+	/** A hard signal: a server-side action only a staff check plausibly explains. */
+	public static void signal(String reason) {
+		long now = System.currentTimeMillis();
+		if (!armed() || now < graceUntil || pending != null) {
+			return;
+		}
+		pending = reason;
+		triggeredAt = now;
+		reactAt = now + ThreadLocalRandom.current().nextLong(REACT_MIN_MS, REACT_MAX_MS + 1);
+	}
+
+	/** True if the point is somewhere the player stood in the last second. */
+	public static boolean isRebound(Vec3 position) {
+		for (int i = 0; i < historyCount; i++) {
+			if (POSITIONS[i] != null && POSITIONS[i].distanceTo(position) <= REBOUND_TOLERANCE) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** True if this rotation is one the client itself held in the last second. */
+	public static boolean isRotationEcho(float yaw, float pitch) {
+		for (int i = 0; i < historyCount; i++) {
+			if (Math.abs(Mth.wrapDegrees(YAWS[i] - yaw)) <= ECHO_TOLERANCE
+					&& Math.abs(PITCHES[i] - pitch) <= ECHO_TOLERANCE) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Call once per client tick with a live player and level. */
+	public static void tick(Minecraft mc) {
+		long now = System.currentTimeMillis();
+		if (mc.player.isDeadOrDying()) {
+			grace();
+		}
+		record(mc);
+
+		if (pending != null && now >= reactAt) {
+			String reason = pending;
+			pending = null;
+			// exonerated if a world change, death or user command landed during the delay
+			if (graceUntil <= triggeredAt && armed()) {
+				for (Feature feature : HinekoraClient.FEATURES) {
+					if (feature.enabled()) {
+						feature.toggle(mc);
+					}
+				}
+				Alert.hard(mc, "Check suspected — " + reason + ". Features disabled.");
+			}
+		}
+
+		if (armed() && ++ticks % NEARBY_SCAN_TICKS == 0) {
+			scanNearby(mc);
+		}
+	}
+
+	private static void record(Minecraft mc) {
+		POSITIONS[historyHead] = mc.player.position();
+		YAWS[historyHead] = mc.player.getYRot();
+		PITCHES[historyHead] = mc.player.getXRot();
+		historyHead = (historyHead + 1) % HISTORY;
+		if (historyCount < HISTORY) {
+			historyCount++;
+		}
+	}
+
+	/** Alert once per player who walks into range; someone who lingers stays quiet. */
+	private static void scanNearby(Minecraft mc) {
+		Set<UUID> inRange = new HashSet<>();
+		for (AbstractClientPlayer other : mc.level.players()) {
+			// Hypixel NPCs and fake entities carry version-2 UUIDs; real players are version 4
+			if (other == mc.player
+					|| other.getUUID().version() != 4
+					|| other.distanceToSqr(mc.player) > NEARBY_RADIUS * NEARBY_RADIUS) {
+				continue;
+			}
+			inRange.add(other.getUUID());
+			if (announced.add(other.getUUID())) {
+				Alert.soft(mc, "Player nearby: " + other.getName().getString());
+			}
+		}
+		announced.retainAll(inRange); // left the area: announce them again if they come back
+	}
+
+	private static boolean armed() {
+		for (Feature feature : HinekoraClient.FEATURES) {
+			if (feature.enabled()) {
+				return true;
+			}
+		}
+		return false;
+	}
+}
