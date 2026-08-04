@@ -57,6 +57,12 @@ public abstract class Feature {
 		return setting;
 	}
 
+	protected Setting.Blocks blockSetting(String name, String description) {
+		Setting.Blocks setting = new Setting.Blocks(name, description);
+		settings.add(setting);
+		return setting;
+	}
+
 	protected Setting.Num numSetting(String name, String description, double defaultValue,
 			double min, double max, double step, String unit) {
 		Setting.Num setting = new Setting.Num(name, description, defaultValue, min, max, step, unit);

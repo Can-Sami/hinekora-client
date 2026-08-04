@@ -1,10 +1,16 @@
 package dev.hinekora.feature;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Block;
 
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * One tunable value a feature exposes in the menu. Settings serialize
@@ -50,6 +56,58 @@ public abstract class Setting<T> {
 			if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isBoolean()) {
 				set(json.getAsBoolean());
 			}
+		}
+	}
+
+	/**
+	 * A set of block types, edited in the menu with a searchable picker. Stored
+	 * as registry ids so the config stays readable and survives a block that no
+	 * longer exists (an unknown id is dropped on load rather than failing it).
+	 */
+	public static final class Blocks extends Setting<Set<Block>> {
+		public Blocks(String name, String description) {
+			super(name, description, new LinkedHashSet<>());
+		}
+
+		public boolean contains(Block block) {
+			return get().contains(block);
+		}
+
+		public void toggle(Block block) {
+			if (!get().remove(block)) {
+				get().add(block);
+			}
+		}
+
+		public static String idOf(Block block) {
+			return BuiltInRegistries.BLOCK.getKey(block).toString();
+		}
+
+		@Override
+		public JsonElement toJson() {
+			JsonArray array = new JsonArray();
+			get().forEach(block -> array.add(idOf(block)));
+			return array;
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
+			if (!json.isJsonArray()) {
+				return;
+			}
+			Set<Block> blocks = new LinkedHashSet<>();
+			for (JsonElement element : json.getAsJsonArray()) {
+				if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
+					continue;
+				}
+				Identifier id = Identifier.tryParse(element.getAsString());
+				// getValue returns the default (air) for anything unknown, which we drop
+				Block block = id == null ? null : BuiltInRegistries.BLOCK.getValue(id);
+				if (block != null && block != net.minecraft.world.level.block.Blocks.AIR) {
+					blocks.add(block);
+				}
+			}
+			set(blocks);
 		}
 	}
 

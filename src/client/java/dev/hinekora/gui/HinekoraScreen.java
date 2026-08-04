@@ -9,10 +9,15 @@ import dev.hinekora.feature.Setting;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import org.joml.Matrix3x2fStack;
 import org.lwjgl.glfw.GLFW;
 
@@ -51,6 +56,11 @@ public class HinekoraScreen extends Screen {
 	private static final int CATEGORY_H = 14;
 	private static final int BOOL_ROW_H = 20;
 	private static final int NUM_ROW_H = 27;
+	/** Tall enough for a 16px item icon plus a hairline of breathing room. */
+	private static final int BLOCK_ROW_H = 18;
+	/** The registry holds ~1100 blocks; stopping the scan early keeps typing free. */
+	private static final int MAX_MATCHES = 60;
+	private static final int SEARCH_LIMIT = 32;
 	private static final long OPEN_MS = 130;
 
 	private final List<Feature> features;
@@ -74,6 +84,17 @@ public class HinekoraScreen extends Screen {
 	private Setting.Num dragging;
 	private int dragTrackX;
 	private int dragTrackW;
+
+	/** Non-null while the block picker overlay owns input. */
+	private Setting.Blocks picking;
+	private Rect pickerCard = new Rect(0, 0, 0, 0);
+	private String search = "";
+	private double pickerScroll;
+	private int pickerContentH;
+	private int pickerViewH;
+	private List<Block> matches = List.of();
+	/** The search text {@link #matches} was built for; null forces a rebuild. */
+	private String matchesFor;
 
 	public HinekoraScreen(List<Feature> features) {
 		super(Component.literal("Hinekora"));
@@ -181,6 +202,10 @@ public class HinekoraScreen extends Screen {
 		g.disableScissor();
 
 		g.fill(x + SIDEBAR_W, body.y, x + SIDEBAR_W + 1, body.y + body.h, faded(STROKE));
+		if (picking != null) {
+			hits.clear(); // the overlay owns every click; nothing behind it may be reached
+			drawPicker(g, mouseX, mouseY);
+		}
 		drawFooter(g, mouseX, mouseY, x, y, w, h);
 		pose.popMatrix();
 
@@ -266,6 +291,7 @@ public class HinekoraScreen extends Screen {
 			y += switch (setting) {
 				case Setting.Bool bool -> drawBoolRow(g, bool, x, y, rowW, mouseX, mouseY);
 				case Setting.Num num -> drawNumRow(g, num, x, y, rowW, mouseX, mouseY);
+				case Setting.Blocks blocks -> drawBlockRow(g, blocks, x, y, rowW, mouseX, mouseY);
 				default -> BOOL_ROW_H; // unknown setting kinds take space but draw nothing
 			};
 		}
@@ -303,6 +329,146 @@ public class HinekoraScreen extends Screen {
 		hits.add(new Hit(row, setting.description, null, null, 0, 0));
 		hits.add(new Hit(new Rect(x, y + 11, rowW, 12), setting.description, null, setting, x, rowW));
 		return NUM_ROW_H;
+	}
+
+	/**
+	 * The block filter: a tally, one removable row per chosen block, and the
+	 * opener for the picker. Returns its own height so the caller's running y
+	 * stays scroll-independent.
+	 */
+	private int drawBlockRow(GuiGraphicsExtractor g, Setting.Blocks setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		int top = y;
+		g.text(font, setting.name, x, y + 1, faded(MUTED), false);
+		int count = setting.get().size();
+		String tally = count + (count == 1 ? " block" : " blocks");
+		g.text(font, tally, x + rowW - font.width(tally), y + 1, faded(FAINT), false);
+		hits.add(new Hit(new Rect(x, y, rowW, 11), setting.description, null, null, 0, 0));
+		y += 13;
+
+		for (Block block : setting.get()) {
+			Rect row = new Rect(x, y, rowW, BLOCK_ROW_H - 2);
+			float hover = approach(new Key(setting, Setting.Blocks.idOf(block)),
+					hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+			g.fill(row.x, row.y, row.x + row.w, row.y + row.h, faded(lerpColor(PANEL, HOVER, hover)));
+			String name = drawBlockLabel(g, block, row, 12, lerpColor(MUTED, INK, hover));
+			g.text(font, "×", row.x + row.w - 8, row.y + (row.h - font.lineHeight) / 2 + 1,
+					faded(lerpColor(FAINT, ACCENT, hover)), false);
+			hits.add(new Hit(row, "Remove " + name + " from the filter", () -> setting.toggle(block), null, 0, 0));
+			y += BLOCK_ROW_H;
+		}
+		if (count == 0) {
+			g.text(font, "Nothing selected", x + 4, y + 2, faded(FAINT), false);
+			y += 13;
+		}
+
+		Rect add = new Rect(x, y, rowW, 13);
+		float hover = approach(new Key(setting, "add"), hovering(add, mouseX, mouseY) ? 1 : 0, 0.05f);
+		g.fill(add.x, add.y, add.x + add.w, add.y + add.h, faded(lerpColor(RAISED, HOVER, hover)));
+		g.text(font, "+ Add block", add.x + 6, add.y + (add.h - font.lineHeight) / 2 + 1,
+				faded(lerpColor(MUTED, INK, hover)), false);
+		hits.add(new Hit(add, "Search the block list and add one to " + setting.name,
+				() -> openPicker(setting), null, 0, 0));
+		y += add.h + 6;
+		return y - top;
+	}
+
+	/** Icon (when the block has an item form) plus name; returns the plain name for hints. */
+	private String drawBlockLabel(GuiGraphicsExtractor g, Block block, Rect row, int rightPad, int color) {
+		String name = block.getName().getString();
+		int textX = row.x + 4;
+		if (block.asItem() != Items.AIR) { // itemless blocks (fire, water) have no icon to draw
+			g.item(new ItemStack(block), row.x + 1, row.y + (row.h - 16) / 2);
+			textX = row.x + 19;
+		}
+		int textY = row.y + (row.h - font.lineHeight) / 2 + 1;
+		g.text(font, clip(name, row.x + row.w - rightPad - textX), textX, textY, faded(color), false);
+		return name;
+	}
+
+	// ---- block picker overlay ----
+
+	private void openPicker(Setting.Blocks setting) {
+		picking = setting;
+		search = "";
+		pickerScroll = 0;
+		matchesFor = null;
+	}
+
+	/** Blocks whose display name contains the search text, capped and cached per query. */
+	private List<Block> matches() {
+		if (search.equals(matchesFor)) {
+			return matches;
+		}
+		String needle = search.toLowerCase(Locale.ROOT);
+		List<Block> found = new ArrayList<>();
+		for (Block block : BuiltInRegistries.BLOCK) {
+			if (block.asItem() == Items.AIR) {
+				continue; // nothing to show and nothing the player would recognise
+			}
+			if (needle.isEmpty() || block.getName().getString().toLowerCase(Locale.ROOT).contains(needle)) {
+				found.add(block);
+				if (found.size() >= MAX_MATCHES) {
+					break;
+				}
+			}
+		}
+		matches = List.copyOf(found);
+		matchesFor = search;
+		return matches;
+	}
+
+	private void drawPicker(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		g.fill(body.x, body.y, body.x + body.w, body.y + body.h, faded(SCRIM));
+		Rect card = new Rect(body.x + 12, body.y + 6, body.w - 24, body.h - 12);
+		pickerCard = card;
+		g.fill(card.x, card.y, card.x + card.w, card.y + card.h, faded(PANEL));
+		g.outline(card.x, card.y, card.w, card.h, faded(STROKE));
+		hits.add(new Hit(card, "Type to search — Esc or a click outside closes", null, null, 0, 0));
+
+		Rect field = new Rect(card.x + 5, card.y + 5, card.w - 10, 13);
+		g.fill(field.x, field.y, field.x + field.w, field.y + field.h, faded(RAISED));
+		String shown = clip(search, field.w - 12);
+		g.text(font, search.isEmpty() ? "Search blocks…" : shown, field.x + 4, field.y + 3,
+				faded(search.isEmpty() ? FAINT : INK), false);
+		if (System.currentTimeMillis() % 1000 < 500) {
+			int caretX = field.x + 5 + font.width(shown);
+			g.fill(caretX, field.y + 3, caretX + 1, field.y + 3 + font.lineHeight, faded(ACCENT));
+		}
+
+		int listTop = field.y + field.h + 4;
+		int listBottom = card.y + card.h - 3;
+		g.enableScissor(card.x + 1, listTop, card.x + card.w - 1, listBottom);
+		int y = listTop - (int) pickerScroll;
+		List<Block> found = matches();
+		if (found.isEmpty()) {
+			g.text(font, "No block matches", card.x + 8, y + 3, faded(FAINT), false);
+		}
+		for (Block block : found) {
+			Rect row = new Rect(card.x + 3, y, card.w - 6, BLOCK_ROW_H - 2);
+			if (y + row.h > listTop && y < listBottom) {
+				// a partly clipped row still draws, but only a whole one may be clicked
+				boolean clickable = y >= listTop && y + row.h <= listBottom;
+				boolean chosen = picking.contains(block);
+				float hover = approach(new Key(picking, "pick:" + Setting.Blocks.idOf(block)),
+						clickable && hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+				g.fill(row.x, row.y, row.x + row.w, row.y + row.h, faded(lerpColor(PANEL, HOVER, hover)));
+				String name = drawBlockLabel(g, block, row, 12, lerpColor(chosen ? INK : MUTED, INK, hover));
+				if (chosen) {
+					g.fill(row.x + row.w - 8, row.y + row.h / 2 - 2, row.x + row.w - 4, row.y + row.h / 2 + 2,
+							faded(ACCENT));
+				}
+				if (clickable) {
+					Setting.Blocks target = picking;
+					hits.add(new Hit(row, (chosen ? "Remove " : "Add ") + name, () -> target.toggle(block),
+							null, 0, 0));
+				}
+			}
+			y += BLOCK_ROW_H;
+		}
+		g.disableScissor();
+		pickerContentH = y + (int) pickerScroll - listTop + 4; // y - listTop is scroll-independent
+		pickerViewH = listBottom - listTop;
 	}
 
 	private void drawSwitch(GuiGraphicsExtractor g, Rect rect, boolean on, Object animKey) {
@@ -354,6 +520,10 @@ public class HinekoraScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+		if (picking != null && !pickerCard.contains(event.x(), event.y())) {
+			picking = null; // dismiss the overlay only; the settings screen stays open
+			return true;
+		}
 		Hit hit = event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT ? hitAt(event.x(), event.y()) : null;
 		if (hit == null) {
 			return super.mouseClicked(event, doubled);
@@ -394,6 +564,10 @@ public class HinekoraScreen extends Screen {
 		if (!body.contains(mouseX, mouseY)) {
 			return false;
 		}
+		if (picking != null) {
+			pickerScroll = Mth.clamp(pickerScroll - scrollY * 12, 0, Math.max(0, pickerContentH - pickerViewH));
+			return true;
+		}
 		boolean overSidebar = mouseX < panelX() + SIDEBAR_W;
 		if (overSidebar) {
 			sidebarScroll = Mth.clamp(sidebarScroll - scrollY * 12, 0, Math.max(0, sidebarContentH - body.h));
@@ -405,11 +579,33 @@ public class HinekoraScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (picking != null) {
+			// swallow everything while typing, or the menu key would close the screen mid-search
+			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+				picking = null;
+			} else if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !search.isEmpty()) {
+				search = search.substring(0, search.offsetByCodePoints(search.length(), -1));
+				pickerScroll = 0;
+			}
+			return true;
+		}
 		if (HinekoraClient.MENU_KEY.matches(event)) { // the key that opened it also closes it
 			onClose();
 			return true;
 		}
 		return super.keyPressed(event);
+	}
+
+	@Override
+	public boolean charTyped(CharacterEvent event) {
+		if (picking == null) {
+			return super.charTyped(event);
+		}
+		if (event.isAllowedChatCharacter() && search.length() < SEARCH_LIMIT) {
+			search += event.codepointAsString();
+			pickerScroll = 0;
+		}
+		return true;
 	}
 
 	// ---- lifecycle ----
