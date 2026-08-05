@@ -43,6 +43,9 @@ public final class Alert {
 		}
 		GLFW.glfwRequestWindowAttention(mc.getWindow().handle());
 
+		if (!Failsafe.sirenEnabled()) {
+			return; // the chat line and the window flash still land; only the noise is off
+		}
 		Thread siren = Thread.ofVirtual().unstarted(() -> siren(sirenCycles));
 		if (preempt) {
 			// an emergency must never be swallowed by a courtesy beep already sounding

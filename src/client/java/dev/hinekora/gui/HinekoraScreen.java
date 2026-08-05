@@ -76,7 +76,12 @@ public class HinekoraScreen extends Screen {
 	private final List<Hit> hits = new ArrayList<>();
 	private Rect body = new Rect(0, 0, 0, 0);
 
-	private int selected;
+	/**
+	 * Which feature the detail pane shows. Static because the screen is rebuilt
+	 * from scratch on every open, and coming back to the top of the list after
+	 * closing the menu to check one setting is the wrong place to land.
+	 */
+	private static int selected;
 	private double sidebarScroll;
 	private double detailScroll;
 	private int sidebarContentH;

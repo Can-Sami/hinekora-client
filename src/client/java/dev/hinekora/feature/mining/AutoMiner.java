@@ -125,6 +125,11 @@ public class AutoMiner extends Feature {
 		MinerDebug.attach(this);
 	}
 
+	/** The mining filter, so /hmine can edit it from what the crosshair is on. */
+	public Setting.Blocks blocks() {
+		return blocks;
+	}
+
 	public boolean showTargets() {
 		return showTargets.get();
 	}

@@ -9,5 +9,6 @@
 	"key.hinekora.statushud": "Toggle Status HUD",
 	"key.hinekora.autoharp": "Toggle AutoHarp",
 	"key.hinekora.inventorywalk": "Toggle Inventory Walk",
-	"key.hinekora.routewalk": "Toggle RouteWalk"
+	"key.hinekora.routewalk": "Toggle RouteWalk",
+	"key.hinekora.failsafe": "Toggle Failsafe"
 }

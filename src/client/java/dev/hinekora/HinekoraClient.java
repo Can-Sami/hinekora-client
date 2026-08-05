@@ -8,6 +8,7 @@ import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
 import dev.hinekora.feature.fishing.AutoFisher;
 import dev.hinekora.feature.mining.AutoMiner;
+import dev.hinekora.feature.mining.MineCommand;
 import dev.hinekora.feature.qol.InventoryWalk;
 import dev.hinekora.feature.skills.AutoHarp;
 import dev.hinekora.feature.visual.EntityEsp;
@@ -16,6 +17,7 @@ import dev.hinekora.gui.HinekoraScreen;
 import dev.hinekora.route.Route;
 import dev.hinekora.route.RouteCommand;
 import dev.hinekora.route.RouteRunner;
+import dev.hinekora.safety.Failsafe;
 import dev.hinekora.safety.Watchdog;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -46,7 +48,8 @@ public class HinekoraClient implements ClientModInitializer {
 					new StatusHud(),
 					new AutoHarp(),
 					new InventoryWalk(),
-					new RouteRunner())
+					new RouteRunner(),
+					new Failsafe())
 			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))
 			.toList();
 	public static final KeyMapping MENU_KEY = new KeyMapping(
@@ -81,6 +84,7 @@ public class HinekoraClient implements ClientModInitializer {
 		StatusHud.register(); // the HUD layer must be registered once, at init
 		Route.load();
 		RouteCommand.register();
+		MineCommand.register();
 		Rotations.driveOnFrames(); // one per-frame callback steps every feature's rotation
 
 		// an armed feature must not carry over into the next world or server

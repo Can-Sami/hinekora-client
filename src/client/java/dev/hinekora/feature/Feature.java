@@ -26,6 +26,10 @@ public abstract class Feature {
 		this.name = name;
 		this.category = category;
 		this.description = description;
+		// A macro must never come back by itself, so enabled state is deliberately not
+		// saved. A safety net is the opposite: it starts on every launch, and turning
+		// it off is a thing you do for this session only.
+		this.enabled = defaultEnabled();
 		// ponytail: vanilla MISC category; make a custom "Hinekora" category once there are enough features
 		this.keybind = new KeyMapping(
 				"key.hinekora." + name.toLowerCase().replace(' ', '_'),
@@ -92,6 +96,11 @@ public abstract class Feature {
 	 * the same view would only fight, so the ones that can yield check this.
 	 */
 	public boolean drivesView() {
+		return false;
+	}
+
+	/** Whether this feature is on when the game starts. See the constructor. */
+	public boolean defaultEnabled() {
 		return false;
 	}
 

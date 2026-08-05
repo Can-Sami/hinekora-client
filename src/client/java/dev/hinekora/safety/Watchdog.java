@@ -86,7 +86,7 @@ public final class Watchdog {
 	/** A hard signal: a server-side action only a staff check plausibly explains. */
 	public static void signal(String reason) {
 		long now = System.currentTimeMillis();
-		if (!armed() || now < graceUntil || pending != null) {
+		if (!Failsafe.active() || !armed() || now < graceUntil || pending != null) {
 			return;
 		}
 		pending = reason;
@@ -154,7 +154,8 @@ public final class Watchdog {
 			}
 		}
 
-		if (armed() && ++ticks % NEARBY_SCAN_TICKS == 0) {
+		if (armed() && Failsafe.active() && Failsafe.nearbyEnabled()
+				&& ++ticks % NEARBY_SCAN_TICKS == 0) {
 			scanNearby(mc);
 		}
 	}
