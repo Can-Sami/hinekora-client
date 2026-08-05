@@ -77,8 +77,10 @@ public abstract class ClientPacketListenerMixin {
 
 		// position packets only arrive on teleports and corrections, never normal movement
 		if (moved >= 2) {
-			// a lag correction snaps back to somewhere we just stood; a check does not
-			if (!Watchdog.isRebound(post)) {
+			// a lag correction snaps back to somewhere we just stood, and the player's own
+			// travel item lands them along the line they were pointing at; a check does neither
+			if (!Watchdog.isRebound(post)
+					&& !Watchdog.isSelfTeleport(pre, post, hinekora$preYaw, hinekora$prePitch)) {
 				Watchdog.signal(String.format(Locale.ROOT, "teleported %.1f blocks", moved));
 			}
 		} else if (moved < 0.05 && (yawDelta > 3 || pitchDelta > 3)) {

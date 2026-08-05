@@ -46,6 +46,8 @@ public final class Watchdog {
 	private static final double REBOUND_TOLERANCE = 1.0;
 	/** Rotation echo match tolerance, in degrees. */
 	private static final double ECHO_TOLERANCE = 1.5;
+	/** How closely a jump must follow the player's gaze to count as their own travel item. */
+	private static final double SELF_TELEPORT_DOT = 0.85;
 
 	private static long graceUntil;
 	private static String pending;
@@ -100,6 +102,23 @@ public final class Watchdog {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * True if a jump from {@code pre} to {@code post} looks like the player's own
+	 * doing. Every teleport a player can trigger — an ender pearl, Aspect of the
+	 * End, an etherwarp — lands them along the line they were pointing at, while
+	 * a staff check drops them somewhere unrelated to their gaze. Without this
+	 * test, using your own travel item while a feature is armed reads as a check
+	 * and shuts everything down, which is exactly the false alarm that teaches
+	 * someone to stop trusting the alarm.
+	 */
+	public static boolean isSelfTeleport(Vec3 pre, Vec3 post, float yaw, float pitch) {
+		Vec3 travelled = post.subtract(pre);
+		if (travelled.lengthSqr() < 1.0E-6) {
+			return false;
+		}
+		return travelled.normalize().dot(Vec3.directionFromRotation(pitch, yaw)) > SELF_TELEPORT_DOT;
 	}
 
 	/** True if this rotation is one the client itself held in the last second. */
