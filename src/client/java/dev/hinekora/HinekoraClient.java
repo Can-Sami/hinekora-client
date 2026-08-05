@@ -13,6 +13,9 @@ import dev.hinekora.feature.skills.AutoHarp;
 import dev.hinekora.feature.visual.EntityEsp;
 import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.gui.HinekoraScreen;
+import dev.hinekora.route.Route;
+import dev.hinekora.route.RouteCommand;
+import dev.hinekora.route.RouteRunner;
 import dev.hinekora.safety.Watchdog;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -42,7 +45,8 @@ public class HinekoraClient implements ClientModInitializer {
 					new EntityEsp(),
 					new StatusHud(),
 					new AutoHarp(),
-					new InventoryWalk())
+					new InventoryWalk(),
+					new RouteRunner())
 			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))
 			.toList();
 	public static final KeyMapping MENU_KEY = new KeyMapping(
@@ -75,6 +79,8 @@ public class HinekoraClient implements ClientModInitializer {
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
+		Route.load();
+		RouteCommand.register();
 		Rotations.driveOnFrames(); // one per-frame callback steps every feature's rotation
 
 		// an armed feature must not carry over into the next world or server
