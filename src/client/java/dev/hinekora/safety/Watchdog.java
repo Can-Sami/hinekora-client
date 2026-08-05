@@ -7,7 +7,9 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -32,6 +34,12 @@ public final class Watchdog {
 	private static final long REACT_MAX_MS = 900;
 	private static final double NEARBY_RADIUS = 6;
 	private static final int NEARBY_SCAN_TICKS = 20;
+	/**
+	 * Consecutive one-second scans a player must stay in range before they are
+	 * worth interrupting the user for. Three seconds is longer than it takes to
+	 * run past and far shorter than a staff member spends watching.
+	 */
+	private static final int LINGER_SCANS = 3;
 	/** Ticks of position/rotation history; ~1s covers any plausible rubber-band. */
 	private static final int HISTORY = 20;
 	/** A teleport landing this close to somewhere we just were is a correction, not a check. */
@@ -50,8 +58,12 @@ public final class Watchdog {
 	private static final float[] PITCHES = new float[HISTORY];
 	private static int historyHead;
 	private static int historyCount;
-	/** Players already announced; a familiar neighbor never masks a new arrival. */
-	private static final Set<UUID> announced = new HashSet<>();
+	/**
+	 * Consecutive scans each nearby player has been seen for. Counting rather than
+	 * flagging is what lets a lingerer be told apart from a passer-by; the entry is
+	 * dropped the moment they leave, so a return starts the count again.
+	 */
+	private static final Map<UUID, Integer> sightings = new HashMap<>();
 
 	private Watchdog() {
 	}
@@ -59,7 +71,7 @@ public final class Watchdog {
 	/** Any world/server switch is a moment of legitimate forced packets. */
 	public static void onWorldChange() {
 		grace();
-		announced.clear();
+		sightings.clear();
 		historyCount = 0;
 		historyHead = 0;
 	}
@@ -138,7 +150,7 @@ public final class Watchdog {
 		}
 	}
 
-	/** Alert once per player who walks into range; someone who lingers stays quiet. */
+	/** Alert once per player who settles in nearby; someone passing through stays quiet. */
 	private static void scanNearby(Minecraft mc) {
 		Set<UUID> inRange = new HashSet<>();
 		for (AbstractClientPlayer other : mc.level.players()) {
@@ -148,12 +160,18 @@ public final class Watchdog {
 					|| other.distanceToSqr(mc.player) > NEARBY_RADIUS * NEARBY_RADIUS) {
 				continue;
 			}
-			inRange.add(other.getUUID());
-			if (announced.add(other.getUUID())) {
+			UUID id = other.getUUID();
+			inRange.add(id);
+			// Someone walking past is not why this exists — a staff member checking you
+			// stands there. Requiring them to still be here several scans later is what
+			// separates the two, and it is also what keeps a busy lobby from firing the
+			// siren at every passer-by until the user stops hearing it.
+			int seen = sightings.merge(id, 1, Integer::sum);
+			if (seen == LINGER_SCANS) {
 				Alert.soft(mc, "Player nearby: " + other.getName().getString());
 			}
 		}
-		announced.retainAll(inRange); // left the area: announce them again if they come back
+		sightings.keySet().retainAll(inRange); // left the area: they start over if they return
 	}
 
 	/** True only while something is acting in the world; a HUD must not arm the alarm. */
