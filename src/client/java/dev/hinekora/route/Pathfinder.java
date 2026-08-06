@@ -112,6 +112,12 @@ public final class Pathfinder {
 				found.add(up);
 				continue;
 			}
+			// A drop is stepping off an edge, so the column being stepped into has to be
+			// clear first. Without this the search happily routes through a wall that
+			// happens to have a hole under it: standable() only inspects the landing.
+			if (!open(level, level0) || !open(level, level0.above())) {
+				continue;
+			}
 			for (int drop = 1; drop <= MAX_DROP; drop++) {
 				BlockPos down = level0.below(drop);
 				if (standable(level, down)) {
