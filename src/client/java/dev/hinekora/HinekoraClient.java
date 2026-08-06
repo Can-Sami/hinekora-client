@@ -9,6 +9,7 @@ import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
 import dev.hinekora.feature.fishing.AutoFisher;
 import dev.hinekora.feature.mining.AutoMiner;
+import dev.hinekora.feature.mining.CommissionMacro;
 import dev.hinekora.feature.mining.MineCommand;
 import dev.hinekora.feature.qol.InventoryWalk;
 import dev.hinekora.feature.skills.AutoHarp;
@@ -43,6 +44,7 @@ public class HinekoraClient implements ClientModInitializer {
 	/** Sorted by category so the menu's grouped sidebar can walk them in order. */
 	public static final List<Feature> FEATURES = Stream.of(
 					new AutoMiner(),
+					new CommissionMacro(),
 					new AutoFarmer(),
 					new AutoFisher(),
 					new AutoAttack(),

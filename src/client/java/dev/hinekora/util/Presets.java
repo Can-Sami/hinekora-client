@@ -21,8 +21,11 @@ public final class Presets {
 		// the Dwarven Mines commission mobs, with the names V5 matches on
 		MOBS.put("goblins", List.of("Goblin", "Weakling", "Knifethrower", "Fireslinger"));
 		MOBS.put("icewalkers", List.of("Ice Walker", "Glacite Walker"));
-		// Hypixel really does misspell this one, and matching the correct spelling finds nothing
-		MOBS.put("treasure", List.of("Treasuer Hunter"));
+		// Two spellings on purpose. V5 matches "Treasuer Hunter" and documents it as
+		// Hypixel's own typo, but the wiki has no such string anywhere and calls the
+		// Dwarven mob "Treasure Hoarder". Rather than bet on one, match both: a
+		// fragment that hits nothing costs nothing, and guessing wrong finds no mobs.
+		MOBS.put("treasure", List.of("Treasuer Hunter", "Treasure Hoarder"));
 		MOBS.put("pests", List.of("Pest", "Mite", "Cricket", "Moth", "Earthworm",
 				"Slug", "Beetle", "Locust", "Rat", "Mosquito", "Fly"));
 	}
