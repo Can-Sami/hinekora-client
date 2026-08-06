@@ -3,6 +3,7 @@ package dev.hinekora;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
+import dev.hinekora.feature.combat.AttackCommand;
 import dev.hinekora.feature.combat.AutoAttack;
 import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
@@ -12,6 +13,7 @@ import dev.hinekora.feature.mining.MineCommand;
 import dev.hinekora.feature.qol.InventoryWalk;
 import dev.hinekora.feature.skills.AutoHarp;
 import dev.hinekora.feature.visual.EntityEsp;
+import dev.hinekora.feature.visual.EspCommand;
 import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.gui.HinekoraScreen;
 import dev.hinekora.route.Route;
@@ -85,6 +87,8 @@ public class HinekoraClient implements ClientModInitializer {
 		Route.load();
 		RouteCommand.register();
 		MineCommand.register();
+		AttackCommand.register();
+		EspCommand.register();
 		Rotations.driveOnFrames(); // one per-frame callback steps every feature's rotation
 
 		// an armed feature must not carry over into the next world or server

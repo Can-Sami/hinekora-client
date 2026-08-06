@@ -111,6 +111,64 @@ public abstract class Setting<T> {
 		}
 	}
 
+	/**
+	 * A set of name fragments matched against what an entity is called. Servers
+	 * name their mobs rather than using distinct entity types — the same zombie
+	 * class is a dozen different creatures depending on its nametag — so a type
+	 * filter cannot tell them apart and a name filter can.
+	 */
+	public static final class Names extends Setting<Set<String>> {
+		public Names(String name, String description) {
+			super(name, description, new LinkedHashSet<>());
+		}
+
+		/** True if any fragment appears in {@code candidate}, case-insensitively. */
+		public boolean matches(String candidate) {
+			if (candidate == null || candidate.isEmpty()) {
+				return false;
+			}
+			String haystack = candidate.toLowerCase(Locale.ROOT);
+			for (String fragment : get()) {
+				if (haystack.contains(fragment.toLowerCase(Locale.ROOT))) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** Adds the fragment, or removes it when it is already there. Returns true if added. */
+		public boolean toggle(String fragment) {
+			String trimmed = fragment.trim();
+			if (trimmed.isEmpty() || !get().add(trimmed)) {
+				get().remove(trimmed);
+				return false;
+			}
+			return true;
+		}
+
+		@Override
+		public JsonElement toJson() {
+			JsonArray array = new JsonArray();
+			get().forEach(array::add);
+			return array;
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
+			if (!json.isJsonArray()) {
+				return;
+			}
+			Set<String> names = new LinkedHashSet<>();
+			for (JsonElement element : json.getAsJsonArray()) {
+				if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()
+						&& !element.getAsString().isBlank()) {
+					names.add(element.getAsString().trim());
+				}
+			}
+			set(names);
+		}
+	}
+
 	public static final class Num extends Setting<Double> {
 		public final double min;
 		public final double max;

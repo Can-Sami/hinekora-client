@@ -3,6 +3,7 @@ package dev.hinekora.feature.visual;
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.util.Mobs;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.gizmos.GizmoProperties;
@@ -29,6 +30,8 @@ public class EntityEsp extends Feature {
 	private static final int PLAYER_COLOR = 0xFFFF4D4D;
 	private static final int HOSTILE_COLOR = 0xFFFFB030;
 	private static final int PASSIVE_COLOR = 0xFF57E389;
+	/** Anything the name filter picked out, drawn apart from the type colours. */
+	private static final int NAMED_COLOR = 0xFFC792EA;
 	private static final float STROKE_WIDTH = 2.0f;
 	/** Colour value meaning "this entity is not shown"; fully transparent anyway. */
 	private static final int SKIP = 0;
@@ -41,6 +44,16 @@ public class EntityEsp extends Feature {
 			"Outline mobs that can attack you", true);
 	private final Setting.Bool passives = boolSetting("Passive mobs",
 			"Outline animals and other harmless mobs", false);
+	/**
+	 * Names to highlight regardless of what the client thinks the entity is. A
+	 * server names its mobs rather than giving them distinct types, so the ones
+	 * worth seeing — a Zealot among a hundred endermen — cannot be picked out by
+	 * category. Edit with /hesp.
+	 */
+	private final Setting.Names highlight = nameSetting("Highlight",
+			"Mob names to outline whatever their type; edit with /hesp");
+	private final Setting.Bool onlyHighlight = boolSetting("Only highlighted",
+			"Hide everything that is not on the Highlight list", false);
 	private final Setting.Bool throughWalls = boolSetting("Through walls",
 			"Draw boxes on top of terrain instead of behind it", true);
 
@@ -64,6 +77,11 @@ public class EntityEsp extends Feature {
 	@Override
 	public boolean automates() {
 		return false;
+	}
+
+	/** The highlight filter, so /hesp can edit it from what the crosshair is on. */
+	public Setting.Names highlight() {
+		return highlight;
 	}
 
 	@Override
@@ -117,6 +135,13 @@ public class EntityEsp extends Feature {
 	// until a server shows up whose "passive" mobs are registered as monsters
 	private int colorFor(Entity entity) {
 		if (entity.isSpectator()) {
+			return SKIP;
+		}
+		if (!highlight.get().isEmpty()
+				&& highlight.matches(Mobs.nameOf(Minecraft.getInstance(), entity))) {
+			return NAMED_COLOR; // a deliberate name beats every type rule below
+		}
+		if (onlyHighlight.get()) {
 			return SKIP;
 		}
 		if (entity instanceof Player) {

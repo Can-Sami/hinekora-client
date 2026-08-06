@@ -4,6 +4,7 @@ import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.util.Mobs;
 import dev.hinekora.util.Targets;
 import dev.hinekora.util.Timing;
 import net.minecraft.client.Minecraft;
@@ -50,7 +51,16 @@ public class AutoAttack extends Feature {
 	private final Setting.Bool respectCooldown = boolSetting("Respect cooldown",
 			"Only attack at full attack strength", true);
 	private final Setting.Bool onlyHostile = boolSetting("Only hostile",
-			"Fight monsters only; leave passive mobs alone", true);
+			"Fight monsters only; leave passive mobs alone. Ignored while Targets has names", true);
+	/**
+	 * Matched against what the mob is called rather than its entity type, because
+	 * a server names its creatures instead of giving them distinct classes: the
+	 * same zombie is a dozen different mobs by nametag, some of them are player
+	 * entities, and the name often lives on a stand floating above rather than on
+	 * the creature. Empty falls back to the vanilla type test.
+	 */
+	private final Setting.Names targetNames = nameSetting("Targets",
+			"Mob names to attack; empty means any hostile mob. Edit with /hattack");
 
 	private final Rotations rotations = new Rotations(() -> rotationSpeed.get());
 	private final Timing nextAttack = new Timing();
@@ -141,9 +151,23 @@ public class AutoAttack extends Feature {
 	// ponytail: sticky target until it dies or leaves range; no closest-target re-scan,
 	// add if swarms leave it chewing on the far mob while a closer one hits you
 	private boolean canTarget(LivingEntity entity) {
-		if (entity instanceof Player || !(entity instanceof Mob)) {
-			return false; // never a person, and never an armor stand or other non-mob living entity
+		Minecraft mc = Minecraft.getInstance();
+		if (!Mobs.targetable(mc, entity)) {
+			return false; // a real person, a nametag stand, something already dead
+		}
+		if (!targetNames.get().isEmpty()) {
+			// a named filter is deliberate, so it overrides the type test entirely:
+			// half the mobs worth naming are not Monster instances in the first place
+			return targetNames.matches(Mobs.nameOf(mc, entity));
+		}
+		if (!(entity instanceof Mob)) {
+			return false; // no filter to go on, so fall back to what the client can classify
 		}
 		return !onlyHostile.get() || entity instanceof Monster;
+	}
+
+	/** The name filter, so /hattack can edit it from whatever is under the crosshair. */
+	public Setting.Names targetNames() {
+		return targetNames;
 	}
 }
