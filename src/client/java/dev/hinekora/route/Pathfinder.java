@@ -17,9 +17,9 @@ import java.util.Set;
 
 /**
  * A* over the blocks the client already has, producing the point list
- * {@link RouteWalker} walks. Nothing clever: four-way steps, one block of climb,
- * a survivable drop, and a node budget so a hopeless search costs a known
- * amount of one tick rather than a freeze.
+ * {@link RouteWalker} walks. Eight-way steps with the corner-cut guard, one
+ * block of climb, a survivable drop, and a node budget so a hopeless search
+ * costs a known slice of one tick rather than a freeze.
  *
  * <p>It exists because a recorded route cannot be the answer to everything. A
  * fixed circuit is the right tool for a lap you run a thousand times, but a
@@ -31,10 +31,19 @@ import java.util.Set;
  * the path would only make it stutter through a straight corridor.
  */
 public final class Pathfinder {
+	/**
+	 * Costs are scaled by ten so a diagonal can be 14 against a straight 10 — its
+	 * true length — in integers. Getting that ratio wrong makes the search prefer
+	 * whichever it under-prices and produce visibly silly routes.
+	 */
+	private static final int STRAIGHT = 10;
+	private static final int DIAGONAL = 14;
+	/** Added per block of height change, so a climb is worth going around for. */
+	private static final int VERTICAL = 10;
 	/** Nodes expanded before the search gives up. A few milliseconds at most. */
 	private static final int MAX_NODES = 12_000;
 	/** How far from the goal counts as arrived, when the goal itself is unstandable. */
-	private static final int GOAL_SLACK = 2;
+	private static final int GOAL_SLACK = 2 * STRAIGHT;
 	/** Longest survivable drop the path is allowed to use. */
 	private static final int MAX_DROP = 3;
 	/** Blocks of headroom a standable position needs. */
@@ -84,7 +93,7 @@ public final class Pathfinder {
 				if (seen.contains(next)) {
 					continue;
 				}
-				int step = cost.get(current) + 1 + Math.abs(next.getY() - current.getY());
+				int step = cost.get(current) + stepCost(current, next);
 				if (step < cost.getOrDefault(next, Integer.MAX_VALUE)) {
 					cost.put(next, step);
 					cameFrom.put(next, current);
@@ -97,37 +106,64 @@ public final class Pathfinder {
 		return best == null || best.equals(start) ? null : simplify(trace(cameFrom, best));
 	}
 
-	/** Standable positions one step from {@code from}. */
+	/** Standable positions one step from {@code from}, straight or diagonal. */
 	private static List<BlockPos> neighbours(BlockGetter level, BlockPos from) {
 		List<BlockPos> found = new ArrayList<>(8);
 		for (Direction side : Direction.Plane.HORIZONTAL) {
-			BlockPos level0 = from.relative(side);
-			if (standable(level, level0)) {
-				found.add(level0);
-				continue;
-			}
-			// a single step up, but only with room above the block being climbed
-			BlockPos up = level0.above();
-			if (standable(level, up) && open(level, from.above(HEADROOM))) {
-				found.add(up);
-				continue;
-			}
-			// A drop is stepping off an edge, so the column being stepped into has to be
-			// clear first. Without this the search happily routes through a wall that
-			// happens to have a hole under it: standable() only inspects the landing.
-			if (!open(level, level0) || !open(level, level0.above())) {
-				continue;
-			}
-			for (int drop = 1; drop <= MAX_DROP; drop++) {
-				BlockPos down = level0.below(drop);
-				if (standable(level, down)) {
-					found.add(down);
-					break;
-				}
+			addStraight(level, from, from.relative(side), found);
+		}
+		for (int[] step : DIAGONALS) {
+			BlockPos to = from.offset(step[0], 0, step[1]);
+			// Both orthogonal neighbours must be open or the step cuts a corner through
+			// a block the player cannot fit past — the classic diagonal bug.
+			if (passable(level, from.offset(step[0], 0, 0)) && passable(level, from.offset(0, 0, step[1]))
+					&& standable(level, to)) {
+				found.add(to);
 			}
 		}
 		return found;
 	}
+
+	/** Whether a player can occupy this column: the block and its headroom are clear. */
+	private static boolean passable(BlockGetter level, BlockPos pos) {
+		for (int y = 0; y < HEADROOM; y++) {
+			if (!open(level, pos.above(y))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The straight step in one direction: level, one up, or a survivable drop. */
+	private static void addStraight(BlockGetter level, BlockPos from, BlockPos level0,
+			List<BlockPos> found) {
+		if (standable(level, level0)) {
+			found.add(level0);
+			return;
+		}
+		// a single step up, but only with room above the block being climbed
+		BlockPos up = level0.above();
+		if (standable(level, up) && open(level, from.above(HEADROOM))) {
+			found.add(up);
+			return;
+		}
+		// A drop is stepping off an edge, so the column being stepped into has to be
+		// clear first. Without this the search happily routes through a wall that
+		// happens to have a hole under it: standable() only inspects the landing.
+		if (!passable(level, level0)) {
+			return;
+		}
+		for (int drop = 1; drop <= MAX_DROP; drop++) {
+			BlockPos down = level0.below(drop);
+			if (standable(level, down)) {
+				found.add(down);
+				return;
+			}
+		}
+	}
+
+	/** The four diagonal steps, as x/z offsets. */
+	private static final int[][] DIAGONALS = { {1,1}, {1,-1}, {-1,1}, {-1,-1} };
 
 	/** Somewhere a player can stand: solid floor, and room for them above it. */
 	private static boolean standable(BlockGetter level, BlockPos pos) {
@@ -146,11 +182,22 @@ public final class Pathfinder {
 		return !level.getBlockState(pos).blocksMotion();
 	}
 
-	/** Manhattan distance, which never over-estimates a four-way grid. */
+	/** What one move actually costs, diagonals priced by their real length. */
+	private static int stepCost(BlockPos from, BlockPos to) {
+		boolean diagonal = from.getX() != to.getX() && from.getZ() != to.getZ();
+		return (diagonal ? DIAGONAL : STRAIGHT) + VERTICAL * Math.abs(to.getY() - from.getY());
+	}
+
+	/**
+	 * Octile distance: the cheapest possible route over a grid that allows
+	 * diagonals. Manhattan would over-estimate once diagonals exist, and an
+	 * over-estimating heuristic quietly stops A* from finding the shortest path.
+	 */
 	private static int heuristic(BlockPos from, BlockPos to) {
-		return Math.abs(from.getX() - to.getX())
-				+ Math.abs(from.getY() - to.getY())
-				+ Math.abs(from.getZ() - to.getZ());
+		int dx = Math.abs(from.getX() - to.getX());
+		int dz = Math.abs(from.getZ() - to.getZ());
+		int dy = Math.abs(from.getY() - to.getY());
+		return STRAIGHT * (dx + dz) - (2 * STRAIGHT - DIAGONAL) * Math.min(dx, dz) + VERTICAL * dy;
 	}
 
 	private static List<BlockPos> trace(Map<BlockPos, BlockPos> cameFrom, BlockPos end) {
