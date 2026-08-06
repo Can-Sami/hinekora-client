@@ -6,6 +6,7 @@ import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Targets;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -98,6 +99,14 @@ public class AutoMiner extends Feature {
 	/** V5's approachScanReach: how far past reach to look for a block worth walking toward. */
 	private final Setting.Num approachRadius = numSetting("Approach radius",
 			"How far away a block can be and still be walked to", 8, 5, 12, 1, "blocks");
+	/**
+	 * Some harvests are a right click rather than a break — azalea, lilac and the
+	 * rest of the foraging blocks are picked, not mined. Everything else about
+	 * finding and aiming at them is identical, so it is the same loop with the
+	 * other key held.
+	 */
+	private final Setting.Bool harvest = boolSetting("Harvest instead of break",
+			"Right-click the block rather than mining it, for pickable crops and foliage", false);
 	private final Setting.Bool showTargets = boolSetting("Show targets",
 			"Draw the current and next block, and the turn between them", false);
 
@@ -123,6 +132,17 @@ public class AutoMiner extends Feature {
 	public AutoMiner() {
 		super("AutoMine", Category.MINING, "Digs every block on the filter list around you", GLFW.GLFW_KEY_I);
 		MinerDebug.attach(this);
+	}
+
+	/** Attack to mine, use to harvest; vanilla drives both off the held key. */
+	private KeyMapping actionKey(Minecraft mc) {
+		return harvest.get() ? mc.options.keyUse : mc.options.keyAttack;
+	}
+
+	/** Let go of both, since the setting can flip between them mid-run. */
+	private void releaseAction(Minecraft mc) {
+		attackKey.set(mc.options.keyAttack, false);
+		attackKey.set(mc.options.keyUse, false);
 	}
 
 	/** The mining filter, so /hmine can edit it from what the crosshair is on. */
@@ -245,10 +265,10 @@ public class AutoMiner extends Feature {
 			// tick of every block), and with anything else holding the key our extra call
 			// would land a second time in the same tick and break blocks at twice the
 			// legal rate. Owning the key is the only way to get exactly one dig per tick.
-			attackKey.set(mc.options.keyAttack, true);
+			attackKey.set(actionKey(mc), true);
 			return;
 		}
-		attackKey.set(mc.options.keyAttack, false);
+		releaseAction(mc);
 
 		if (walker.walking()) {
 			walker.tick(player, mc.options);
@@ -300,7 +320,7 @@ public class AutoMiner extends Feature {
 
 	/** Stop digging and let go of every key we hold, without forgetting the target. */
 	private void idle(Minecraft mc) {
-		attackKey.set(mc.options.keyAttack, false);
+		releaseAction(mc);
 		mc.gameMode.stopDestroyBlock();
 		walker.release(mc.options);
 		BlockSkips.digging(null);
@@ -330,7 +350,7 @@ public class AutoMiner extends Feature {
 	/** V5's vein movement: keep walking toward an out-of-reach target while aiming at it. */
 	// ponytail: no jump over 1-block obstacles like V5 has; add when flat terrain stops being enough
 	private void approach(Minecraft mc, LocalPlayer player) {
-		attackKey.set(mc.options.keyAttack, false); // nothing in reach to be digging at
+		releaseAction(mc); // nothing in reach to be working on
 		mc.gameMode.stopDestroyBlock();
 		approaching = true;
 		walker.walkTo(Vec3.atCenterOf(target), false);
