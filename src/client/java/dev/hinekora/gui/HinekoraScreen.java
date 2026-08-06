@@ -6,6 +6,7 @@ import dev.hinekora.HinekoraConfig;
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.util.MobList;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -92,6 +93,8 @@ public class HinekoraScreen extends Screen {
 
 	/** Non-null while the block picker overlay owns input. */
 	private Setting.Blocks picking;
+	/** Non-null while the mob-name picker owns input; never set at the same time as {@link #picking}. */
+	private Setting.Names pickingNames;
 	private Rect pickerCard = new Rect(0, 0, 0, 0);
 	private String search = "";
 	private double pickerScroll;
@@ -207,7 +210,7 @@ public class HinekoraScreen extends Screen {
 		g.disableScissor();
 
 		g.fill(x + SIDEBAR_W, body.y, x + SIDEBAR_W + 1, body.y + body.h, faded(STROKE));
-		if (picking != null) {
+		if (picking != null || pickingNames != null) {
 			hits.clear(); // the overlay owns every click; nothing behind it may be reached
 			drawPicker(g, mouseX, mouseY);
 		}
@@ -298,6 +301,7 @@ public class HinekoraScreen extends Screen {
 				case Setting.Bool bool -> drawBoolRow(g, bool, x, y, rowW, mouseX, mouseY);
 				case Setting.Num num -> drawNumRow(g, num, x, y, rowW, mouseX, mouseY);
 				case Setting.Blocks blocks -> drawBlockRow(g, blocks, x, y, rowW, mouseX, mouseY);
+				case Setting.Names names -> drawNameRow(g, names, x, y, rowW, mouseX, mouseY);
 				default -> BOOL_ROW_H; // unknown setting kinds take space but draw nothing
 			};
 		}
@@ -380,6 +384,94 @@ public class HinekoraScreen extends Screen {
 		return y - top;
 	}
 
+	/**
+	 * The same shape as a block row, for a list of mob names. There is no icon:
+	 * a server's mobs are nametags rather than entity types, so there is nothing
+	 * to draw for one beyond what it is called.
+	 */
+	private int drawNameRow(GuiGraphicsExtractor g, Setting.Names setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		int top = y;
+		g.text(font, setting.name, x, y + 1, faded(MUTED), false);
+		int count = setting.get().size();
+		String tally = count + (count == 1 ? " name" : " names");
+		g.text(font, tally, x + rowW - font.width(tally), y + 1, faded(FAINT), false);
+		hits.add(new Hit(new Rect(x, y, rowW, 11), setting.description, null, null, 0, 0));
+		y += 13;
+
+		for (String name : List.copyOf(setting.get())) {
+			Rect row = new Rect(x, y, rowW, BLOCK_ROW_H - 4);
+			float hover = approach(new Key(setting, name), hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+			g.fill(row.x, row.y, row.x + row.w, row.y + row.h, faded(lerpColor(PANEL, HOVER, hover)));
+			int textY = row.y + (row.h - font.lineHeight) / 2 + 1;
+			g.text(font, clip(name, rowW - 16), row.x + 4, textY, faded(lerpColor(MUTED, INK, hover)), false);
+			g.text(font, "×", row.x + row.w - 8, textY, faded(lerpColor(FAINT, ACCENT, hover)), false);
+			hits.add(new Hit(row, "Stop matching \"" + name + "\"",
+					() -> setting.toggle(name), null, 0, 0));
+			y += BLOCK_ROW_H - 3;
+		}
+		if (count == 0) {
+			g.text(font, "Nothing selected", x + 4, y + 2, faded(FAINT), false);
+			y += 13;
+		}
+
+		Rect add = new Rect(x, y, rowW, 13);
+		float hover = approach(new Key(setting, "addName"), hovering(add, mouseX, mouseY) ? 1 : 0, 0.05f);
+		g.fill(add.x, add.y, add.x + add.w, add.y + add.h, faded(lerpColor(RAISED, HOVER, hover)));
+		g.text(font, "+ Add mob", add.x + 6, add.y + (add.h - font.lineHeight) / 2 + 1,
+				faded(lerpColor(MUTED, INK, hover)), false);
+		hits.add(new Hit(add, "Browse the mob list and add one to " + setting.name,
+				() -> openNamePicker(setting), null, 0, 0));
+		y += add.h + 6;
+		return y - top;
+	}
+
+	/**
+	 * The picker list for mob names: the group is shown beside each name, because
+	 * on a wiki-sourced list the same creature appears in several places and where
+	 * you fight it is what tells them apart.
+	 */
+	private int drawNameMatches(GuiGraphicsExtractor g, Rect card, int listTop, int listBottom,
+			int y, int mouseX, int mouseY) {
+		if (MobList.isEmpty()) {
+			g.text(font, "No mob list shipped — type a name with /hattack or /hesp",
+					card.x + 8, y + 3, faded(FAINT), false);
+			return y + 13;
+		}
+		List<MobList.Entry> found = MobList.search(search, MAX_MATCHES);
+		if (found.isEmpty()) {
+			g.text(font, "No mob matches", card.x + 8, y + 3, faded(FAINT), false);
+			return y + 13;
+		}
+		for (MobList.Entry entry : found) {
+			Rect row = new Rect(card.x + 3, y, card.w - 6, BLOCK_ROW_H - 4);
+			if (y + row.h > listTop && y < listBottom) {
+				boolean clickable = y >= listTop && y + row.h <= listBottom;
+				boolean chosen = pickingNames.get().contains(entry.name());
+				float hover = approach(new Key(pickingNames, "pick:" + entry.name()),
+						clickable && hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+				g.fill(row.x, row.y, row.x + row.w, row.y + row.h, faded(lerpColor(PANEL, HOVER, hover)));
+				int textY = row.y + (row.h - font.lineHeight) / 2 + 1;
+				String group = entry.group().replace('_', ' ');
+				int groupW = font.width(group);
+				g.text(font, clip(entry.name(), row.w - groupW - 20), row.x + 4, textY,
+						faded(lerpColor(chosen ? INK : MUTED, INK, hover)), false);
+				g.text(font, group, row.x + row.w - groupW - 10, textY, faded(FAINT), false);
+				if (chosen) {
+					g.fill(row.x + row.w - 8, row.y + row.h / 2 - 2, row.x + row.w - 4,
+							row.y + row.h / 2 + 2, faded(ACCENT));
+				}
+				if (clickable) {
+					Setting.Names target = pickingNames;
+					hits.add(new Hit(row, (chosen ? "Remove " : "Add ") + entry.name(),
+							() -> target.toggle(entry.name()), null, 0, 0));
+				}
+			}
+			y += BLOCK_ROW_H - 3;
+		}
+		return y;
+	}
+
 	/** Icon (when the block has an item form) plus name; returns the plain name for hints. */
 	private String drawBlockLabel(GuiGraphicsExtractor g, Block block, Rect row, int rightPad, int color) {
 		String name = block.getName().getString();
@@ -395,8 +487,18 @@ public class HinekoraScreen extends Screen {
 
 	// ---- block picker overlay ----
 
+	private void openNamePicker(Setting.Names setting) {
+		pickingNames = setting;
+		picking = null;
+		search = "";
+		pickerScroll = 0;
+		matchesFor = null;
+		hits.clear();
+	}
+
 	private void openPicker(Setting.Blocks setting) {
 		picking = setting;
+		pickingNames = null;
 		search = "";
 		pickerScroll = 0;
 		matchesFor = null;
@@ -407,6 +509,7 @@ public class HinekoraScreen extends Screen {
 
 	private void closePicker() {
 		picking = null;
+		pickingNames = null;
 		// the overlay's rows are gone as of now; a click already queued this frame must
 		// not be matched against them once the panel behind is back in charge
 		hits.clear();
@@ -460,6 +563,14 @@ public class HinekoraScreen extends Screen {
 		int listBottom = card.y + card.h - 3;
 		g.enableScissor(card.x + 1, listTop, card.x + card.w - 1, listBottom);
 		int y = listTop - (int) pickerScroll;
+		if (pickingNames != null) {
+			y = drawNameMatches(g, card, listTop, listBottom, y, mouseX, mouseY);
+			g.disableScissor();
+			pickerContentH = y + (int) pickerScroll - listTop + 4;
+			pickerViewH = listBottom - listTop;
+			pickerScroll = clampScroll(pickerScroll, pickerContentH, pickerViewH);
+			return;
+		}
 		List<Block> found = matches();
 		if (found.isEmpty()) {
 			g.text(font, "No block matches", card.x + 8, y + 3, faded(FAINT), false);

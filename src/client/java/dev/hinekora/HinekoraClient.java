@@ -20,6 +20,7 @@ import dev.hinekora.route.Route;
 import dev.hinekora.route.RouteCommand;
 import dev.hinekora.route.RouteRunner;
 import dev.hinekora.safety.Failsafe;
+import dev.hinekora.util.MobList;
 import dev.hinekora.safety.Watchdog;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -80,6 +81,7 @@ public class HinekoraClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		MobList.load(); // before the features, so a picker opened on the first tick has it
 		HinekoraConfig.load(FEATURES);
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
