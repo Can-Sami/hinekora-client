@@ -103,6 +103,8 @@ public class HinekoraScreen extends Screen {
 	private List<Block> matches = List.of();
 	/** The search text {@link #matches} was built for; null forces a rebuild. */
 	private String matchesFor;
+	private List<MobList.Entry> mobMatches = List.of();
+	private String mobMatchesFor;
 
 	public HinekoraScreen(List<Feature> features) {
 		super(Component.literal("Hinekora"));
@@ -438,7 +440,7 @@ public class HinekoraScreen extends Screen {
 					card.x + 8, y + 3, faded(FAINT), false);
 			return y + 13;
 		}
-		List<MobList.Entry> found = MobList.search(search, MAX_MATCHES);
+		List<MobList.Entry> found = mobMatches();
 		if (found.isEmpty()) {
 			g.text(font, "No mob matches", card.x + 8, y + 3, faded(FAINT), false);
 			return y + 13;
@@ -491,8 +493,9 @@ public class HinekoraScreen extends Screen {
 		pickingNames = setting;
 		picking = null;
 		search = "";
-		pickerScroll = 0;
 		matchesFor = null;
+		mobMatchesFor = null;
+		searchChanged();
 		hits.clear();
 	}
 
@@ -500,11 +503,28 @@ public class HinekoraScreen extends Screen {
 		picking = setting;
 		pickingNames = null;
 		search = "";
-		pickerScroll = 0;
 		matchesFor = null;
+		mobMatchesFor = null;
+		searchChanged();
 		// the rects behind the overlay are no longer reachable, and input queued this
 		// frame is dispatched against whatever list is here — not the one drawn next
 		hits.clear();
+	}
+
+	/** True while either picker owns the screen; every input path must ask this. */
+	/**
+	 * Reset what a new query invalidates. Hover values are keyed per row and only
+	 * decay while the row is drawn, so one that drops out of the results freezes
+	 * bright and returns pre-highlighted under no cursor.
+	 */
+	private void searchChanged() {
+		pickerScroll = 0;
+		anim.keySet().removeIf(key -> key instanceof Key k && k.kind().startsWith("pick:"));
+	}
+
+	/** True while either picker owns the screen; every input path must ask this. */
+	private boolean pickerOpen() {
+		return picking != null || pickingNames != null;
 	}
 
 	private void closePicker() {
@@ -513,6 +533,15 @@ public class HinekoraScreen extends Screen {
 		// the overlay's rows are gone as of now; a click already queued this frame must
 		// not be matched against them once the panel behind is back in charge
 		hits.clear();
+	}
+
+	/** Mobs matching the search text, cached per query rather than rescanned each frame. */
+	private List<MobList.Entry> mobMatches() {
+		if (!search.equals(mobMatchesFor)) {
+			mobMatches = MobList.search(search, MAX_MATCHES);
+			mobMatchesFor = search;
+		}
+		return mobMatches;
 	}
 
 	/** Blocks whose display name contains the search text, capped and cached per query. */
@@ -552,7 +581,7 @@ public class HinekoraScreen extends Screen {
 		Rect field = new Rect(card.x + 5, card.y + 5, card.w - 10, 13);
 		g.fill(field.x, field.y, field.x + field.w, field.y + field.h, faded(RAISED));
 		String shown = clip(search, field.w - 12);
-		g.text(font, search.isEmpty() ? "Search blocks…" : shown, field.x + 4, field.y + 3,
+		g.text(font, search.isEmpty() ? (pickingNames != null ? "Search mobs…" : "Search blocks…") : shown, field.x + 4, field.y + 3,
 				faded(search.isEmpty() ? FAINT : INK), false);
 		if (System.currentTimeMillis() % 1000 < 500) {
 			int caretX = field.x + 5 + font.width(shown);
@@ -662,7 +691,7 @@ public class HinekoraScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-		if (picking != null && !pickerCard.contains(event.x(), event.y())) {
+		if (pickerOpen() && !pickerCard.contains(event.x(), event.y())) {
 			closePicker(); // dismiss the overlay only; the settings screen stays open
 			return true;
 		}
@@ -706,7 +735,7 @@ public class HinekoraScreen extends Screen {
 		if (!body.contains(mouseX, mouseY)) {
 			return false;
 		}
-		if (picking != null) {
+		if (pickerOpen()) {
 			pickerScroll = Mth.clamp(pickerScroll - scrollY * 12, 0, Math.max(0, pickerContentH - pickerViewH));
 			return true;
 		}
@@ -721,13 +750,13 @@ public class HinekoraScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
-		if (picking != null) {
+		if (pickerOpen()) {
 			// swallow everything while typing, or the menu key would close the screen mid-search
 			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
 				closePicker();
 			} else if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !search.isEmpty()) {
 				search = search.substring(0, search.offsetByCodePoints(search.length(), -1));
-				pickerScroll = 0;
+				searchChanged();
 			}
 			return true;
 		}
@@ -740,12 +769,12 @@ public class HinekoraScreen extends Screen {
 
 	@Override
 	public boolean charTyped(CharacterEvent event) {
-		if (picking == null) {
+		if (!pickerOpen()) {
 			return super.charTyped(event);
 		}
 		if (event.isAllowedChatCharacter() && search.length() < SEARCH_LIMIT) {
 			search += event.codepointAsString();
-			pickerScroll = 0;
+			searchChanged();
 		}
 		return true;
 	}
