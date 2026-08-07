@@ -17,6 +17,7 @@ import dev.hinekora.feature.visual.EntityEsp;
 import dev.hinekora.feature.visual.EspCommand;
 import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.gui.HinekoraScreen;
+import dev.hinekora.route.NativePath;
 import dev.hinekora.route.Route;
 import dev.hinekora.route.RouteCommand;
 import dev.hinekora.route.RouteRunner;
@@ -88,6 +89,7 @@ public class HinekoraClient implements ClientModInitializer {
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
+		NativePath.init();
 		Route.load();
 		RouteCommand.register();
 		MineCommand.register();
@@ -110,6 +112,7 @@ public class HinekoraClient implements ClientModInitializer {
 				}
 				lastLevel = mc.level;
 			}
+			NativePath.tick(mc);
 			if (mc.player != null && mc.level != null) {
 				Watchdog.tick(mc);
 			}

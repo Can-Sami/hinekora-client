@@ -26,6 +26,11 @@ import java.util.Set;
  * commission sends you somewhere new each time, and asking the player to record
  * a leg before the macro will attempt it defeats the point of the macro.
  *
+ * <p>This is the fallback. {@link NativePath} answers first when its library
+ * loaded — it searches a voxel mirror off-thread and handles far more movement
+ * than this does — and everything here runs only on a platform that binary was
+ * not built for.
+ *
  * <p>The output is deliberately sparse: corners only. The walker steers between
  * points and has its own recovery when it snags, so handing it every block on
  * the path would only make it stutter through a straight corridor.
@@ -58,6 +63,10 @@ public final class Pathfinder {
 	 * the player's own position.
 	 */
 	public static List<Vec3> find(Minecraft mc, Vec3 goal) {
+		List<Vec3> fromNative = NativePath.find(mc, goal);
+		if (fromNative != null) {
+			return fromNative; // the native search plans over its own voxel copy and is better at it
+		}
 		BlockPos start = mc.player.blockPosition();
 		BlockPos target = BlockPos.containing(goal);
 		if (start.equals(target)) {

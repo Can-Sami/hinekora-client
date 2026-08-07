@@ -1,10 +1,12 @@
 package dev.hinekora.mixin.client;
 
 import dev.hinekora.feature.mining.BlockSkips;
+import dev.hinekora.route.NativePath;
 import dev.hinekora.safety.Watchdog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
@@ -132,6 +134,19 @@ public abstract class ClientPacketListenerMixin {
 	}
 
 	/**
+	 * Every packet the native pathfinder's voxel mirror cares about — chunk loads
+	 * and block changes — handed over before the client world applies them. It
+	 * plans against its own copy, so a copy that misses an update plans through
+	 * terrain that is not there any more.
+	 */
+	@Inject(method = "handleLevelChunkWithLight", at = @At("TAIL"))
+	private void hinekora$onChunk(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			NativePath.onPacket(packet);
+		}
+	}
+
+	/**
 	 * Single-block changes: the packet Skyblock's ore regeneration arrives on.
 	 * Read at HEAD, ahead of the world write vanilla may defer behind a pending
 	 * break prediction — the deferral is what makes reading the client world
@@ -141,6 +156,7 @@ public abstract class ClientPacketListenerMixin {
 	private void hinekora$onBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
 		if (Minecraft.getInstance().isSameThread()) {
 			BlockSkips.serverUpdate(packet.getPos(), packet.getBlockState());
+			NativePath.onPacket(packet);
 		}
 	}
 
@@ -149,6 +165,7 @@ public abstract class ClientPacketListenerMixin {
 	private void hinekora$onSectionBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo ci) {
 		if (Minecraft.getInstance().isSameThread()) {
 			packet.runUpdates(BlockSkips::serverUpdate);
+			NativePath.onPacket(packet);
 		}
 	}
 }
