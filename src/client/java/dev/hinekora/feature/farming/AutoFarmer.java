@@ -90,6 +90,8 @@ public class AutoFarmer extends Feature {
 			"How much the aim wanders while walking a lane", 0.4, 0, 3, 0.1, "°");
 	private final Setting.Num driftEvery = numSetting("Drift interval",
 			"Seconds between those wanders", 3, 1, 15, 0.5, "s");
+	private final Setting.Bool walkThroughTurns = boolSetting("Walk through turns",
+			"Keep moving while the camera swings, instead of stopping to turn", true);
 	private final Setting.Num anticipate = numSetting("Turn early",
 			"Start the turn this far before the corner; 0 waits for the bump", 1.0, 0, 3, 0.1, "blocks");
 	private final Setting.Bool lockYaw = boolSetting("Lock yaw",
@@ -149,9 +151,17 @@ public class AutoFarmer extends Feature {
 		Move[] plan = LAYOUTS[layout.index()];
 		if (turning) {
 			if (twoAngle()) {
-				// no key change and no side-step: the next lane is the same walk on the
-				// other heading, which is what makes this layout one long diagonal loop
-				keys.release(options);
+				// No key change and no side-step: the next lane is the same walk on the
+				// other heading, which is what makes this layout one long diagonal loop.
+				// Whether to keep walking through the swing is the whole difference
+				// between turning like a person and stopping to aim like a turret — and
+				// it is safe here because stall detection only runs on the lane branch,
+				// so pushing into the corner mid-turn cannot trigger a second turn.
+				if (walkThroughTurns.get()) {
+					hold(options, plan[0]);
+				} else {
+					keys.release(options);
+				}
 				aimLane(mc, false);
 				if (!overshooting && rotations.done(player) && gate.ready()) {
 					turning = false;
