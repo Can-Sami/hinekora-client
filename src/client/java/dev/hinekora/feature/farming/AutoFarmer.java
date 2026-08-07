@@ -9,6 +9,7 @@ import dev.hinekora.util.Timing;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -33,6 +34,7 @@ public class AutoFarmer extends Feature {
 	private static final String ROW_SHUTTLE = "Row shuttle";
 	private static final String SIDE_SHUTTLE = "Side shuttle";
 	private static final String FORWARD_S = "Forward S";
+	private static final String TWO_ANGLE = "Two-angle";
 
 	/** Per layout, in the order they are offered: {lane, opposite lane, turn}. */
 	private static final Move[][] LAYOUTS = {
@@ -41,8 +43,12 @@ public class AutoFarmer extends Feature {
 			{ Move.LEFT, Move.RIGHT, Move.NONE },
 			// ponytail: side-step is always left; a mirrored farm just starts from the other side
 			{ Move.FORWARD, Move.BACK, Move.LEFT },
+			// two-angle: the lane never changes key, only where the player faces
+			{ Move.FORWARD, Move.FORWARD, Move.NONE },
 	};
 
+	/** One client tick, in seconds, so a per-second turn rate can be stepped per tick. */
+	private static final double TICK_SECONDS = 0.05;
 	/** Consecutive wedged ticks before the lane counts as over; a crop stem can stall one tick. */
 	private static final int STALL_TICKS = 2;
 	/** How far the side-step carries us into the next lane. One row, one block. */
@@ -64,7 +70,15 @@ public class AutoFarmer extends Feature {
 					new Setting.Choice.Option(SIDE_SHUTTLE,
 							"Strafe left to the end of one row and right back again"),
 					new Setting.Choice.Option(FORWARD_S,
-							"Run a lane forward, side-step one lane, run the next one backward")));
+							"Run a lane forward, side-step one lane, run the next one backward"),
+					new Setting.Choice.Option(TWO_ANGLE,
+							"Always forward, alternating between the two angles below")));
+	private final Setting.Num angleA = numSetting("Angle A",
+			"First heading for the two-angle layout", 60, -180, 180, 5, "°");
+	private final Setting.Num angleB = numSetting("Angle B",
+			"Second heading for the two-angle layout", 120, -180, 180, 5, "°");
+	private final Setting.Num turnSpeed = numSetting("Turn speed",
+			"How fast the two-angle layout swings between headings", 200, 60, 540, 20, "°/s");
 	private final Setting.Bool lockYaw = boolSetting("Lock yaw",
 			"Hold the yaw you enabled at, and the pitch below, for the whole run", true);
 	private final Setting.Num pitch = numSetting("Pitch",
@@ -102,9 +116,10 @@ public class AutoFarmer extends Feature {
 		}
 
 		if (Float.isNaN(laneYaw)) {
-			// crop plots are axis-aligned; a few degrees off and the player slides along the
-			// end wall instead of wedging into it, so the lane never registers as finished
-			laneYaw = Math.round(player.getYRot() / 90f) * 90f;
+			// The grid layouts wedge into an axis-aligned wall, and a few degrees off means
+			// sliding along it forever instead — so their heading is snapped. The two-angle
+			// layout is deliberately off-axis and takes its heading from the settings.
+			laneYaw = twoAngle() ? legYaw() : Math.round(player.getYRot() / 90f) * 90f;
 		}
 		// while another feature is steering, holding an absolute angle would just fight it
 		if (lockYaw.get() && !otherFeatureRotating()) {
@@ -116,6 +131,16 @@ public class AutoFarmer extends Feature {
 
 		Move[] plan = LAYOUTS[layout.index()];
 		if (turning) {
+			if (twoAngle()) {
+				// no key change and no side-step: the next lane is the same walk on the
+				// other heading, which is what makes this layout one long diagonal loop
+				keys.release(options);
+				if (swingTo(legYaw()) && gate.ready()) {
+					turning = false;
+					gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
+				}
+				return;
+			}
 			hold(options, plan[2]);
 			// the step ends after a row's worth of ground, not after a timer: a random
 			// duration would make the row spacing random too, and the drift accumulates
@@ -143,9 +168,38 @@ public class AutoFarmer extends Feature {
 		}
 		stallTicks = 0;
 		turning = true;
+		if (twoAngle()) {
+			reversed = !reversed; // flip first, so the swing already aims at the new leg
+		}
 		turnStart = player.position();
 		turnDeadline = System.currentTimeMillis() + TURN_TIMEOUT_MS;
 		gate.schedule(TURN_MIN_MS, TURN_MAX_MS);
+	}
+
+	/** True while the layout steers by heading rather than by which key is held. */
+	private boolean twoAngle() {
+		return layout.is(TWO_ANGLE);
+	}
+
+	/** The heading the two-angle layout should be on for the current leg. */
+	private float legYaw() {
+		return (reversed ? angleB : angleA).get().floatValue();
+	}
+
+	/**
+	 * Swing the held yaw toward the leg's heading and report arrival. Snapping
+	 * sixty degrees in one tick is the tell every other rotation in this mod
+	 * avoids, so the turn is stepped at a rate like the rest of them.
+	 */
+	private boolean swingTo(float target) {
+		float delta = Mth.wrapDegrees(target - laneYaw);
+		float step = (float) (turnSpeed.get() * TICK_SECONDS);
+		if (Math.abs(delta) <= step) {
+			laneYaw = Mth.wrapDegrees(target);
+			return true;
+		}
+		laneYaw = Mth.wrapDegrees(laneYaw + Math.copySign(step, delta));
+		return false;
 	}
 
 	/** Another feature aiming the same camera would only fight the yaw lock. */
