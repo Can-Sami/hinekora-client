@@ -60,6 +60,9 @@ public final class Rotations {
 	/** Degrees per second; read live so the menu setting applies mid-rotation. */
 	private final DoubleSupplier speed;
 	private Vec3 target;
+	/** Heading target, used instead of {@link #target} when it is set. */
+	private Float targetYaw;
+	private float targetPitch;
 	/** Degrees per second along the current error direction. */
 	private double velocity;
 	/** Error when the current flick began, or -1 until the first step after start. */
@@ -97,8 +100,25 @@ public final class Rotations {
 		});
 	}
 
+	/**
+	 * Aim at a heading rather than at a place. A point target drifts as the player
+	 * walks — the angle to somewhere fixed changes with every step — so anything
+	 * holding a direction while moving, like a farm lane, has to say so.
+	 */
+	public void startAngles(float yaw, float pitch) {
+		targetYaw = yaw;
+		targetPitch = pitch;
+		target = null;
+		begin();
+	}
+
 	public void start(Vec3 point) {
 		target = point;
+		targetYaw = null;
+		begin();
+	}
+
+	private void begin() {
 		flick = -1;
 		bowSign = ThreadLocalRandom.current().nextBoolean() ? 1 : -1;
 		ACTIVE.add(this);
@@ -109,14 +129,20 @@ public final class Rotations {
 	public void stop() {
 		ACTIVE.remove(this);
 		target = null;
+		targetYaw = null;
 		velocity = 0;
 		flick = -1;
 		yawCarry = 0;
 		pitchCarry = 0;
 	}
 
+	/** Whether either kind of target is set. */
+	public boolean aiming() {
+		return target != null || targetYaw != null;
+	}
+
 	public boolean done(LocalPlayer player) {
-		if (target == null) {
+		if (!aiming()) {
 			return false;
 		}
 		double[] d = deltas(player);
@@ -125,7 +151,7 @@ public final class Rotations {
 
 	/** Step the view for one rendered frame; {@code dt} is that frame's real length. */
 	private void frame(LocalPlayer player, double gcd, double dt) {
-		if (target == null) {
+		if (!aiming()) {
 			return;
 		}
 		double[] d = deltas(player);
@@ -230,6 +256,11 @@ public final class Rotations {
 
 	/** {yawDelta, pitchDelta} from the player's current view to the target. */
 	private double[] deltas(LocalPlayer player) {
+		if (targetYaw != null) {
+			return new double[] {
+					Mth.wrapDegrees(targetYaw - player.getYRot()),
+					targetPitch - player.getXRot() };
+		}
 		double dx = target.x - player.getX();
 		double dy = target.y - player.getEyePosition().y;
 		double dz = target.z - player.getZ();

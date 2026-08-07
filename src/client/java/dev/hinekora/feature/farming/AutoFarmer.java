@@ -3,6 +3,7 @@ package dev.hinekora.feature.farming;
 import dev.hinekora.HinekoraClient;
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
@@ -10,6 +11,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+
+import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -78,13 +83,27 @@ public class AutoFarmer extends Feature {
 	private final Setting.Num angleB = numSetting("Angle B",
 			"Second heading for the two-angle layout", 120, -180, 180, 5, "°");
 	private final Setting.Num turnSpeed = numSetting("Turn speed",
-			"How fast the two-angle layout swings between headings", 200, 60, 540, 20, "°/s");
+			"How fast the camera swings between headings", 200, 60, 540, 20, "°/s");
+	private final Setting.Num aimJitter = numSetting("Aim jitter",
+			"How far off the exact heading each lane may sit", 1.0, 0, 5, 0.1, "°");
+	private final Setting.Num driftJitter = numSetting("Walk drift",
+			"How much the aim wanders while walking a lane", 0.4, 0, 3, 0.1, "°");
+	private final Setting.Num driftEvery = numSetting("Drift interval",
+			"Seconds between those wanders", 3, 1, 15, 0.5, "s");
+	private final Setting.Num anticipate = numSetting("Turn early",
+			"Start the turn this far before the corner; 0 waits for the bump", 1.0, 0, 3, 0.1, "blocks");
 	private final Setting.Bool lockYaw = boolSetting("Lock yaw",
 			"Hold the yaw you enabled at, and the pitch below, for the whole run", true);
 	private final Setting.Num pitch = numSetting("Pitch",
 			"View angle while farming; positive looks down at the crops", 0, -90, 90, 1, "°");
 
 	private final Keys keys = new Keys();
+	private final Rotations rotations = new Rotations(() -> turnSpeed.get());
+	/** Where this lane is actually aimed: the heading plus its jitter. */
+	private float legTarget = Float.NaN;
+	/** Set while the turn is deliberately past its heading, before settling back. */
+	private boolean overshooting;
+	private final Timing drift = new Timing();
 	/** Times the turn itself, then the grace that follows it; only one is ever running. */
 	private final Timing gate = new Timing();
 	private float laneYaw = Float.NaN;
@@ -123,9 +142,7 @@ public class AutoFarmer extends Feature {
 		}
 		// while another feature is steering, holding an absolute angle would just fight it
 		if (lockYaw.get() && !otherFeatureRotating()) {
-			// a farm lane is a fixed angle, not a target to seek, so this is a hold and not a rotation
-			player.setYRot(laneYaw);
-			player.setXRot(pitch.get().floatValue());
+			aimLane(mc, Float.isNaN(legTarget));
 		}
 		attack(options, true);
 
@@ -135,7 +152,8 @@ public class AutoFarmer extends Feature {
 				// no key change and no side-step: the next lane is the same walk on the
 				// other heading, which is what makes this layout one long diagonal loop
 				keys.release(options);
-				if (swingTo(legYaw()) && gate.ready()) {
+				aimLane(mc, false);
+				if (!overshooting && rotations.done(player) && gate.ready()) {
 					turning = false;
 					gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
 				}
@@ -159,7 +177,7 @@ public class AutoFarmer extends Feature {
 		}
 
 		hold(options, reversed ? plan[1] : plan[0]);
-		if (!gate.ready() || !Keys.stuck(player)) {
+		if (!gate.ready() || !(Keys.stuck(player) || cornerAhead(mc, player))) {
 			stallTicks = 0; // still settling, or still moving: the lane isn't over
 			return;
 		}
@@ -170,6 +188,7 @@ public class AutoFarmer extends Feature {
 		turning = true;
 		if (twoAngle()) {
 			reversed = !reversed; // flip first, so the swing already aims at the new leg
+			aimLane(mc, true);
 		}
 		turnStart = player.position();
 		turnDeadline = System.currentTimeMillis() + TURN_TIMEOUT_MS;
@@ -187,19 +206,80 @@ public class AutoFarmer extends Feature {
 	}
 
 	/**
-	 * Swing the held yaw toward the leg's heading and report arrival. Snapping
-	 * sixty degrees in one tick is the tell every other rotation in this mod
-	 * avoids, so the turn is stepped at a rate like the rest of them.
+	 * Whether the corner is close enough to start turning for.
+	 *
+	 * <p>A person does not walk into a wall and then react; they see it coming and
+	 * are already turning as they arrive. Anticipating naively would break this
+	 * farm though: the diagonal leg meets the end wall long before the corner, and
+	 * turning there would abandon the slide that advances the lane. So the ray
+	 * only goes out once the player is ALREADY scrubbing a wall, and it goes along
+	 * the direction they are still sliding — which is the corner, and nothing else.
 	 */
-	private boolean swingTo(float target) {
-		float delta = Mth.wrapDegrees(target - laneYaw);
-		float step = (float) (turnSpeed.get() * TICK_SECONDS);
-		if (Math.abs(delta) <= step) {
-			laneYaw = Mth.wrapDegrees(target);
-			return true;
+	private boolean cornerAhead(Minecraft mc, LocalPlayer player) {
+		double look = anticipate.get();
+		if (look <= 0 || !player.horizontalCollision) {
+			return false;
 		}
-		laneYaw = Mth.wrapDegrees(laneYaw + Math.copySign(step, delta));
-		return false;
+		Vec3 motion = player.getDeltaMovement();
+		double speed = Math.hypot(motion.x, motion.z);
+		if (speed < 0.01) {
+			return false; // already stopped; the ordinary stall test owns this
+		}
+		Vec3 eye = player.getEyePosition();
+		Vec3 ahead = eye.add(motion.x / speed * look, 0, motion.z / speed * look);
+		return mc.level.clip(new ClipContext(
+				eye, ahead, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
+				.getType() == HitResult.Type.BLOCK;
+	}
+
+	/** A heading with a little error on it, because nobody lands on a round number. */
+	private float jittered(float heading) {
+		double margin = aimJitter.get();
+		return (float) Mth.wrapDegrees(heading
+				+ ThreadLocalRandom.current().nextDouble(-margin, margin + 1.0E-9));
+	}
+
+	/**
+	 * Aim the lane. The turn is deliberately taken in two moves: past the heading
+	 * first, then back onto it. A hand on a mouse does not arrive on an angle, it
+	 * arrives near one and corrects, and a turn that lands perfectly every time is
+	 * the thing that reads as machinery however smooth the motion in between is.
+	 */
+	private void aimLane(Minecraft mc, boolean fresh) {
+		if (fresh || Float.isNaN(legTarget)) {
+			float heading = legYaw();
+			double margin = aimJitter.get();
+			legTarget = jittered(heading);
+			overshooting = margin > 0;
+			// overshoot on the side the turn is already travelling, so it reads as
+			// carrying too far rather than as a wobble
+			float past = overshooting
+					? (float) Mth.wrapDegrees(legTarget
+							+ Math.copySign(margin * 2, Mth.wrapDegrees(legTarget - mc.player.getYRot())))
+					: legTarget;
+			rotations.startAngles(past, pitch.get().floatValue());
+			drift.schedule(driftSeconds(), driftSeconds());
+			return;
+		}
+		if (overshooting && rotations.done(mc.player)) {
+			overshooting = false;
+			rotations.startAngles(legTarget, pitch.get().floatValue()); // settle back onto it
+			return;
+		}
+		if (!overshooting && drift.ready()) {
+			// a hand never holds an angle perfectly still; it wanders and is pulled back
+			double wander = driftJitter.get();
+			rotations.startAngles(
+					(float) Mth.wrapDegrees(legTarget
+							+ ThreadLocalRandom.current().nextDouble(-wander, wander + 1.0E-9)),
+					(float) (pitch.get() + ThreadLocalRandom.current().nextDouble(-wander, wander) / 2));
+			drift.schedule(driftSeconds(), driftSeconds());
+		}
+	}
+
+	private long driftSeconds() {
+		double seconds = driftEvery.get();
+		return (long) (seconds * 1000 * ThreadLocalRandom.current().nextDouble(0.7, 1.3));
 	}
 
 	/** Another feature aiming the same camera would only fight the yaw lock. */
@@ -215,10 +295,14 @@ public class AutoFarmer extends Feature {
 	@Override
 	protected void onToggle() {
 		laneYaw = Float.NaN;
+		legTarget = Float.NaN;
+		overshooting = false;
 		reversed = false;
 		turning = false;
 		turnStart = null;
 		stallTicks = 0;
+		rotations.stop();
+		drift.clear();
 		// on enable this doubles as a grace period, so enabling while already against a wall
 		// doesn't immediately count as the end of a lane
 		gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
