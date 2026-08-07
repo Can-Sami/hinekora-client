@@ -57,6 +57,8 @@ public class HinekoraScreen extends Screen {
 	private static final int CATEGORY_H = 14;
 	private static final int BOOL_ROW_H = 20;
 	private static final int NUM_ROW_H = 27;
+	/** One option line; no icon, so it can be tighter than a block row. */
+	private static final int CHOICE_ROW_H = 14;
 	/** Tall enough for a 16px item icon plus a hairline of breathing room. */
 	private static final int BLOCK_ROW_H = 18;
 	/** The registry holds ~1100 blocks; stopping the scan early keeps typing free. */
@@ -304,6 +306,7 @@ public class HinekoraScreen extends Screen {
 				case Setting.Num num -> drawNumRow(g, num, x, y, rowW, mouseX, mouseY);
 				case Setting.Blocks blocks -> drawBlockRow(g, blocks, x, y, rowW, mouseX, mouseY);
 				case Setting.Names names -> drawNameRow(g, names, x, y, rowW, mouseX, mouseY);
+				case Setting.Choice choice -> drawChoiceRow(g, choice, x, y, rowW, mouseX, mouseY);
 				default -> BOOL_ROW_H; // unknown setting kinds take space but draw nothing
 			};
 		}
@@ -472,6 +475,40 @@ public class HinekoraScreen extends Screen {
 			y += BLOCK_ROW_H - 3;
 		}
 		return y;
+	}
+
+	/**
+	 * Every option on its own line with the chosen one marked, rather than a value
+	 * to cycle through. Four behaviours are not a number: laying them out is the
+	 * difference between reading what the setting does and remembering what it
+	 * meant last time.
+	 */
+	private int drawChoiceRow(GuiGraphicsExtractor g, Setting.Choice setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		int top = y;
+		g.text(font, setting.name, x, y + 1, faded(MUTED), false);
+		String current = setting.get();
+		g.text(font, current, x + rowW - font.width(current), y + 1, faded(INK), false);
+		hits.add(new Hit(new Rect(x, y, rowW, 11), setting.description, null, null, 0, 0));
+		y += 13;
+
+		for (Setting.Choice.Option option : setting.options) {
+			boolean chosen = setting.is(option.name());
+			Rect row = new Rect(x, y, rowW, CHOICE_ROW_H - 2);
+			float hover = approach(new Key(setting, option.name()),
+					hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+			g.fill(row.x, row.y, row.x + row.w, row.y + row.h,
+					faded(chosen ? RAISED : lerpColor(PANEL, HOVER, hover)));
+			// a filled bar marks the choice; an empty one still shows where it would go
+			g.fill(row.x, row.y, row.x + 2, row.y + row.h, faded(chosen ? ACCENT : TRACK));
+			g.text(font, clip(option.name(), rowW - 12), row.x + 8,
+					row.y + (row.h - font.lineHeight) / 2 + 1,
+					faded(chosen ? INK : lerpColor(MUTED, INK, hover)), false);
+			hits.add(new Hit(row, option.description(), () -> setting.set(option.name()), null, 0, 0));
+			y += CHOICE_ROW_H;
+		}
+		y += 4;
+		return y - top;
 	}
 
 	/** Icon (when the block has an item form) plus name; returns the plain name for hints. */

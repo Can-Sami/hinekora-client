@@ -67,6 +67,13 @@ public abstract class Feature {
 		return setting;
 	}
 
+	protected Setting.Choice choiceSetting(String name, String description,
+			List<Setting.Choice.Option> options) {
+		Setting.Choice setting = new Setting.Choice(name, description, options, options.getFirst().name());
+		settings.add(setting);
+		return setting;
+	}
+
 	protected Setting.Names nameSetting(String name, String description) {
 		Setting.Names setting = new Setting.Names(name, description);
 		settings.add(setting);

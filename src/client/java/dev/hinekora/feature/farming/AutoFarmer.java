@@ -12,17 +12,13 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.List;
+
 /**
  * Walks a crop lane with attack held, turns at the end of it, repeats. V5 ships
  * twelve farming macros — S-shape, W/S rows, A/D rows, cocoa, cane, melon — that
- * are one loop with different keys, so they live here as a Layout index instead:
- *
- * <ul>
- * <li>0 S-shape: strafe a row, step forward one row, strafe back the other way.</li>
- * <li>1 Row shuttle: run forward to the end, run backward to the other end.</li>
- * <li>2 Side shuttle: strafe left to the end, strafe right back.</li>
- * <li>3 Forward S: run a lane, side-step one lane, run the next one backward.</li>
- * </ul>
+ * are one loop with different keys, so they live here as the Layout setting
+ * instead. The plot shape is what the player picks; the keys follow from it.
  *
  * <p>The end of a lane is found by stall detection rather than by counting
  * blocks or ticks: the player wedges against the plot wall and stops moving,
@@ -33,7 +29,12 @@ import org.lwjgl.glfw.GLFW;
 public class AutoFarmer extends Feature {
 	private enum Move { FORWARD, BACK, LEFT, RIGHT, NONE }
 
-	/** Per layout: {lane, opposite lane, the move that carries us into the next lane}. */
+	private static final String S_SHAPE = "S-shape";
+	private static final String ROW_SHUTTLE = "Row shuttle";
+	private static final String SIDE_SHUTTLE = "Side shuttle";
+	private static final String FORWARD_S = "Forward S";
+
+	/** Per layout, in the order they are offered: {lane, opposite lane, turn}. */
 	private static final Move[][] LAYOUTS = {
 			{ Move.LEFT, Move.RIGHT, Move.FORWARD },
 			{ Move.FORWARD, Move.BACK, Move.NONE },
@@ -54,8 +55,16 @@ public class AutoFarmer extends Feature {
 	private static final long SETTLE_MIN_MS = 200;
 	private static final long SETTLE_MAX_MS = 380;
 
-	private final Setting.Num layout = numSetting("Layout",
-			"0 S-shape, 1 row shuttle (W/S), 2 side shuttle (A/D), 3 forward S", 0, 0, 3, 1, "");
+	private final Setting.Choice layout = choiceSetting("Layout",
+			"The shape of the plot you are standing in", List.of(
+					new Setting.Choice.Option(S_SHAPE,
+							"Strafe a row, step forward one row, strafe back the other way"),
+					new Setting.Choice.Option(ROW_SHUTTLE,
+							"Run forward to the end of one row and back again, no lane change"),
+					new Setting.Choice.Option(SIDE_SHUTTLE,
+							"Strafe left to the end of one row and right back again"),
+					new Setting.Choice.Option(FORWARD_S,
+							"Run a lane forward, side-step one lane, run the next one backward")));
 	private final Setting.Bool lockYaw = boolSetting("Lock yaw",
 			"Hold the yaw you enabled at, and the pitch below, for the whole run", true);
 	private final Setting.Num pitch = numSetting("Pitch",
@@ -105,7 +114,7 @@ public class AutoFarmer extends Feature {
 		}
 		attack(options, true);
 
-		Move[] plan = LAYOUTS[(int) Math.round(layout.get())];
+		Move[] plan = LAYOUTS[layout.index()];
 		if (turning) {
 			hold(options, plan[2]);
 			// the step ends after a row's worth of ground, not after a timer: a random

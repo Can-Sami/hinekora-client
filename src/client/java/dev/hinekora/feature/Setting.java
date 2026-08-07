@@ -9,6 +9,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -166,6 +167,55 @@ public abstract class Setting<T> {
 				}
 			}
 			set(names);
+		}
+	}
+
+	/**
+	 * One of a fixed set of named options. A number with the meanings buried in
+	 * its description makes the reader translate "2" into a behaviour every time
+	 * they open the menu; the option's own name does not need translating.
+	 */
+	public static final class Choice extends Setting<String> {
+		/** The options in the order they are offered, each with what it does. */
+		public final List<Option> options;
+
+		/** One option: what it is called, and the line shown while it is hovered. */
+		public record Option(String name, String description) {
+		}
+
+		public Choice(String name, String description, List<Option> options, String defaultOption) {
+			super(name, description, defaultOption);
+			this.options = List.copyOf(options);
+		}
+
+		public int index() {
+			for (int i = 0; i < options.size(); i++) {
+				if (options.get(i).name().equals(get())) {
+					return i;
+				}
+			}
+			return 0; // a config naming an option that no longer exists falls back to the first
+		}
+
+		public boolean is(String option) {
+			return get().equals(option);
+		}
+
+		@Override
+		public JsonElement toJson() {
+			// stored by name, not index: reordering or inserting an option later would
+			// silently change what an existing config selected
+			return new JsonPrimitive(get());
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
+			if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
+				String stored = json.getAsString();
+				if (options.stream().anyMatch(option -> option.name().equals(stored))) {
+					set(stored);
+				}
+			}
 		}
 	}
 
