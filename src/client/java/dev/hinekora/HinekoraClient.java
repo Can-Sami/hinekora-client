@@ -71,9 +71,10 @@ public class HinekoraClient implements ClientModInitializer {
 	 * can't re-enable one. Purely visual features are left alone: a lobby warp
 	 * shouldn't switch the user's HUD off, and they act on nothing anyway.
 	 */
-	private static void disableAll(net.minecraft.client.Minecraft mc) {
+	private static void disableAll(net.minecraft.client.Minecraft mc, boolean sparingExpected) {
 		for (Feature feature : FEATURES) {
-			if (feature.enabled() && feature.automates()) {
+			if (feature.enabled() && feature.automates()
+					&& !(sparingExpected && feature.expectsWorldChange())) {
 				try {
 					feature.toggle(mc);
 				} catch (Exception e) {
@@ -101,16 +102,16 @@ public class HinekoraClient implements ClientModInitializer {
 
 		// an armed feature must not carry over into the next world or server
 		// this event fires on the netty thread; feature state is client-thread-owned
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> disableAll(client)));
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> disableAll(client, false)));
 		// a teleport the user asked for themselves is not a staff check
-		ClientSendMessageEvents.COMMAND.register(command -> Watchdog.grace());
+		ClientSendMessageEvents.COMMAND.register(command -> Watchdog.grace(Watchdog.COMMAND_GRACE_MS));
 
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			if (mc.level != lastLevel) {
 				// lobby warp, island swap, limbo — same connection, new world: stand down
 				Watchdog.onWorldChange();
 				if (lastLevel != null) {
-					disableAll(mc);
+					disableAll(mc, true);
 				}
 				lastLevel = mc.level;
 			}

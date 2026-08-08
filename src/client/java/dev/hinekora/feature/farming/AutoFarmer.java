@@ -5,8 +5,12 @@ import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.route.Route;
+import dev.hinekora.route.RouteWalker;
+import dev.hinekora.safety.Watchdog;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
@@ -70,6 +74,19 @@ public class AutoFarmer extends Feature {
 	/** After a turn the player is still peeling off the wall, so stall checks stay off this long. */
 	private static final long SETTLE_MIN_MS = 200;
 	private static final long SETTLE_MAX_MS = 380;
+	/** Route replayed to get from the warp back to the plot; record it as this name. */
+	private static final String RETURN_ROUTE = "farm";
+	/** Noticing the plot has run out, and reaching for the keyboard, takes a moment. */
+	private static final long LEAVE_MIN_MS = 500;
+	private static final long LEAVE_MAX_MS = 2600;
+	/** A server switch takes a second or two, and the ground has to load in. */
+	private static final long WARP_SETTLE_MIN_MS = 2000;
+	private static final long WARP_SETTLE_MAX_MS = 3600;
+	private static final long RESUME_MIN_MS = 300;
+	private static final long RESUME_MAX_MS = 1100;
+
+	/** Where the macro is in the lap: farming the plot, or on its way back to the start. */
+	private enum Trip { FARMING, LEAVING, WARPING, RETURNING }
 
 	private final Setting.Choice layout = choiceSetting("Layout",
 			"The shape of the plot you are standing in", List.of(
@@ -104,6 +121,15 @@ public class AutoFarmer extends Feature {
 			"Keep moving while the camera swings, instead of stopping to turn", true);
 	private final Setting.Num anticipate = numSetting("Turn early",
 			"Start the turn this far before the corner; 0 waits for the bump", 1.0, 0, 3, 0.1, "blocks");
+	private final Setting.Num plotLength = numSetting("Plot length",
+			"Warp back once the pass has run this far from where it started; 0 never warps",
+			0, 0, 200, 5, "blocks");
+	private final Setting.Choice warpCommand = choiceSetting("Warp home",
+			"Command used to get back to the plot when the pass ends", List.of(
+					new Setting.Choice.Option("/warp garden", "The Garden"),
+					new Setting.Choice.Option("/warp home", "Your private island"),
+					new Setting.Choice.Option("/warp hub", "The hub"),
+					new Setting.Choice.Option("/is", "Island, the short way")));
 	private final Setting.Bool lockYaw = boolSetting("Lock yaw",
 			"Hold the yaw you enabled at, and the pitch below, for the whole run", true);
 	private final Setting.Num pitch = numSetting("Pitch",
@@ -131,6 +157,14 @@ public class AutoFarmer extends Feature {
 	private Vec3 turnStart;
 	private long turnDeadline;
 	private int stallTicks;
+	private Trip trip = Trip.FARMING;
+	/** Times the leave pause, the warp settle and the resume grace; only one runs at a time. */
+	private final Timing trek = new Timing();
+	private final RouteWalker walker = new RouteWalker(() -> turnSpeed.get());
+	/** Where this pass began, and how far it may run before turning back. */
+	private Vec3 passStart;
+	private double passLimit;
+	private boolean warnedNoRoute;
 
 	public AutoFarmer() {
 		super("AutoFarm", Category.FARMING, "Farms a lane and turns at the end of it", GLFW.GLFW_KEY_UNKNOWN);
@@ -150,6 +184,13 @@ public class AutoFarmer extends Feature {
 			// re-armed every tick the GUI is up, so it becomes a resume grace once it closes
 			gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
 			return;
+		}
+		if (trip != Trip.FARMING) {
+			roundTrip(mc);
+			return;
+		}
+		if (passStart == null) {
+			startPass(player);
 		}
 
 		if (Float.isNaN(laneYaw)) {
@@ -211,6 +252,9 @@ public class AutoFarmer extends Feature {
 			return;
 		}
 		stallTicks = 0;
+		if (endOfPass(player)) {
+			return;
+		}
 		turning = true;
 		if (twoAngle()) {
 			reversed = !reversed; // flip first, so the swing already aims at the new leg
@@ -219,6 +263,96 @@ public class AutoFarmer extends Feature {
 		turnStart = player.position();
 		turnDeadline = System.currentTimeMillis() + TURN_TIMEOUT_MS;
 		gate.schedule(TURN_MIN_MS, TURN_MAX_MS);
+	}
+
+	/**
+	 * Whether the pass has run its length, and if so, start heading home.
+	 *
+	 * <p>Called only where a lane ends, never the moment the distance is crossed.
+	 * Leaving from a corner is both where a person would stop and the least
+	 * repeatable place to do it: the corner already lands somewhere different
+	 * every lap, so the warp is never sent twice from the same block.
+	 */
+	private boolean endOfPass(LocalPlayer player) {
+		if (plotLength.get() <= 0 || passStart == null
+				|| Math.hypot(player.getX() - passStart.x, player.getZ() - passStart.z) < passLimit) {
+			return false;
+		}
+		if (Route.find(RETURN_ROUTE) == null) {
+			// warping with no way back would strand the macro at the warp point
+			if (!warnedNoRoute) {
+				warnedNoRoute = true;
+				say(player, "no '" + RETURN_ROUTE + "' route yet — walk from the warp to the plot,"
+						+ " running /hroute add " + RETURN_ROUTE + " at each corner");
+			}
+			return false;
+		}
+		trip = Trip.LEAVING;
+		trek.schedule(LEAVE_MIN_MS, LEAVE_MAX_MS);
+		return true;
+	}
+
+	/** Off the plot, warp home, walk back to the start, farm again. */
+	private void roundTrip(Minecraft mc) {
+		switch (trip) {
+			case LEAVING -> {
+				idle(mc.options); // hands off the keys, the way they would be to type
+				if (trek.ready()) {
+					// the teleport this asks for lands seconds later, long after the
+					// ordinary command grace would have run out
+					Watchdog.grace(Watchdog.COMMAND_GRACE_MS);
+					mc.player.connection.sendCommand(warpCommand.get().substring(1));
+					trip = Trip.WARPING;
+					trek.schedule(WARP_SETTLE_MIN_MS, WARP_SETTLE_MAX_MS);
+				}
+			}
+			case WARPING -> {
+				idle(mc.options);
+				Route home = Route.find(RETURN_ROUTE);
+				if (trek.ready() && home != null) {
+					walker.start(home);
+					trip = Trip.RETURNING;
+				}
+			}
+			case RETURNING -> {
+				walker.tick(mc);
+				if (walker.finished()) {
+					walker.stop(mc);
+					trip = Trip.FARMING;
+					startPass(mc.player);
+					gate.schedule(RESUME_MIN_MS, RESUME_MAX_MS);
+				}
+			}
+			default -> {
+			}
+		}
+	}
+
+	/**
+	 * Start a fresh pass from here. Its length is drawn anew each lap, so the plot
+	 * is not abandoned at the same distance — and therefore not at the same spot —
+	 * twice running.
+	 */
+	private void startPass(LocalPlayer player) {
+		passStart = player.position();
+		passLimit = plotLength.get() * ThreadLocalRandom.current().nextDouble(0.92, 1.06);
+		laneYaw = Float.NaN;
+		legTarget = Float.NaN;
+		settleError = 0;
+		settleLeft = 0;
+		reversed = false;
+		turning = false;
+		turnStart = null;
+		stallTicks = 0;
+	}
+
+	@Override
+	public boolean expectsWorldChange() {
+		return trip != Trip.FARMING;
+	}
+
+	private void say(LocalPlayer player, String message) {
+		player.sendSystemMessage(Component.literal("Hinekora ▸ AutoFarm: " + message));
 	}
 
 	/** True while the layout steers by heading rather than by which key is held. */
@@ -334,6 +468,11 @@ public class AutoFarmer extends Feature {
 
 	@Override
 	protected void onToggle() {
+		trip = Trip.FARMING;
+		trek.clear();
+		walker.stop(Minecraft.getInstance());
+		passStart = null; // the next tick starts a pass from wherever we are standing
+		warnedNoRoute = false;
 		laneYaw = Float.NaN;
 		legTarget = Float.NaN;
 		settleError = 0;

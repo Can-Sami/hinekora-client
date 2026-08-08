@@ -30,6 +30,8 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class Watchdog {
 	private static final long GRACE_MS = 1500;
+	/** How long a warp may take to land before its teleport stops being expected. */
+	public static final long COMMAND_GRACE_MS = 8000;
 	private static final long REACT_MIN_MS = 400;
 	private static final long REACT_MAX_MS = 900;
 	private static final double NEARBY_RADIUS = 6;
@@ -78,9 +80,19 @@ public final class Watchdog {
 		historyHead = 0;
 	}
 
-	/** Death, respawn, or a command the user typed: forced movement is expected. */
+	/** Death or respawn: forced movement is expected, and it lands immediately. */
 	public static void grace() {
-		graceUntil = System.currentTimeMillis() + GRACE_MS;
+		grace(GRACE_MS);
+	}
+
+	/**
+	 * Hold off for a specific window. A command is slow in a way a death is not —
+	 * a warp's teleport can arrive seconds after the packet that asked for it, by
+	 * which time the ordinary grace has expired and the teleport reads as a check.
+	 */
+	public static void grace(long millis) {
+		// never let a short grace cut a long one short
+		graceUntil = Math.max(graceUntil, System.currentTimeMillis() + millis);
 	}
 
 	/** A hard signal: a server-side action only a staff check plausibly explains. */

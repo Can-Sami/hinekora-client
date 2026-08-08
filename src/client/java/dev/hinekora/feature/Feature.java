@@ -127,6 +127,16 @@ public abstract class Feature {
 		return true;
 	}
 
+	/**
+	 * Whether the world change happening right now is one this feature asked for.
+	 * A new world normally stands every macro down, because it means the player
+	 * was moved somewhere they did not choose — but a macro that warped on purpose
+	 * is the one case where that is wrong, and only it can know.
+	 */
+	public boolean expectsWorldChange() {
+		return false;
+	}
+
 	/** Called every client tick while enabled; mc.player, mc.level and mc.gameMode are non-null. */
 	public abstract void tick(Minecraft mc);
 
