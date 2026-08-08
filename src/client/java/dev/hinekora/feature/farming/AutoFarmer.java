@@ -52,6 +52,11 @@ public class AutoFarmer extends Feature {
 			{ Move.FORWARD, Move.FORWARD, Move.NONE },
 	};
 
+	/** Below this the correction is finer than the aim jitter, so it stops. */
+	private static final double SETTLE_EPSILON = 0.4;
+	/** A hand takes two or three goes at an angle — never one, never a dozen. */
+	private static final int MIN_CORRECTIONS = 2;
+	private static final int MAX_CORRECTIONS = 3;
 	/** One client tick, in seconds, so a per-second turn rate can be stepped per tick. */
 	private static final double TICK_SECONDS = 0.05;
 	/** Consecutive wedged ticks before the lane counts as over; a crop stem can stall one tick. */
@@ -90,6 +95,11 @@ public class AutoFarmer extends Feature {
 			"How much the aim wanders while walking a lane", 0.4, 0, 3, 0.1, "°");
 	private final Setting.Num driftEvery = numSetting("Drift interval",
 			"Seconds between those wanders", 3, 1, 15, 0.5, "s");
+	private final Setting.Num overshoot = numSetting("Overshoot",
+			"How far past the heading a turn carries before correcting back", 18, 0, 60, 0.5, "°");
+	private final Setting.Num overshootDecay = numSetting("Correction damping",
+			"How much of the miss each correction leaves behind; lower settles sooner",
+			0.3, 0.1, 0.7, 0.05, "");
 	private final Setting.Bool walkThroughTurns = boolSetting("Walk through turns",
 			"Keep moving while the camera swings, instead of stopping to turn", true);
 	private final Setting.Num anticipate = numSetting("Turn early",
@@ -103,8 +113,14 @@ public class AutoFarmer extends Feature {
 	private final Rotations rotations = new Rotations(() -> turnSpeed.get());
 	/** Where this lane is actually aimed: the heading plus its jitter. */
 	private float legTarget = Float.NaN;
-	/** Set while the turn is deliberately past its heading, before settling back. */
-	private boolean overshooting;
+	/**
+	 * Signed degrees the aim is still deliberately off the leg's heading. Set to
+	 * the full overshoot when a turn starts, then flipped and shrunk on each
+	 * arrival until it is small enough to stop caring about.
+	 */
+	private float settleError;
+	/** Corrections left in the current turn, so a soft damping cannot dither forever. */
+	private int settleLeft;
 	private final Timing drift = new Timing();
 	/** Times the turn itself, then the grace that follows it; only one is ever running. */
 	private final Timing gate = new Timing();
@@ -163,7 +179,7 @@ public class AutoFarmer extends Feature {
 					keys.release(options);
 				}
 				aimLane(mc, false);
-				if (!overshooting && rotations.done(player) && gate.ready()) {
+				if (!settling() && rotations.done(player) && gate.ready()) {
 					turning = false;
 					gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
 				}
@@ -257,34 +273,48 @@ public class AutoFarmer extends Feature {
 	 */
 	private void aimLane(Minecraft mc, boolean fresh) {
 		if (fresh || Float.isNaN(legTarget)) {
-			float heading = legYaw();
-			double margin = aimJitter.get();
-			legTarget = jittered(heading);
-			overshooting = margin > 0;
-			// overshoot on the side the turn is already travelling, so it reads as
-			// carrying too far rather than as a wobble
-			float past = overshooting
-					? (float) Mth.wrapDegrees(legTarget
-							+ Math.copySign(margin * 2, Mth.wrapDegrees(legTarget - mc.player.getYRot())))
-					: legTarget;
-			rotations.startAngles(past, pitch.get().floatValue());
+			legTarget = jittered(legYaw());
+			// carry past on the side the turn is already travelling, so it reads as
+			// going too far rather than as a wobble
+			float toward = (float) Mth.wrapDegrees(legTarget - mc.player.getYRot());
+			settleError = (float) Math.copySign(overshoot.get(), toward == 0 ? 1 : toward);
+			settleLeft = ThreadLocalRandom.current().nextInt(MIN_CORRECTIONS, MAX_CORRECTIONS + 1);
+			aimAt(legTarget + settleError);
 			drift.schedule(driftSeconds(), driftSeconds());
 			return;
 		}
-		if (overshooting && rotations.done(mc.player)) {
-			overshooting = false;
-			rotations.startAngles(legTarget, pitch.get().floatValue()); // settle back onto it
+		if (settling() && rotations.done(mc.player)) {
+			// Each correction goes past the other way and is a fraction of the last, so
+			// the aim closes in over a few smaller and smaller moves — 140, 115, 121,
+			// then done. One clean snap onto the heading is the thing that gives a macro
+			// away; a hand always takes a couple of goes at it.
+			settleError = (float) (-settleError * overshootDecay.get());
+			if (--settleLeft <= 0 || Math.abs(settleError) < SETTLE_EPSILON) {
+				settleError = 0;
+			}
+			aimAt(legTarget + settleError);
 			return;
 		}
-		if (!overshooting && drift.ready()) {
+		if (!settling() && drift.ready()) {
 			// a hand never holds an angle perfectly still; it wanders and is pulled back
 			double wander = driftJitter.get();
-			rotations.startAngles(
-					(float) Mth.wrapDegrees(legTarget
-							+ ThreadLocalRandom.current().nextDouble(-wander, wander + 1.0E-9)),
+			aimAt(legTarget + (float) ThreadLocalRandom.current().nextDouble(-wander, wander + 1.0E-9),
 					(float) (pitch.get() + ThreadLocalRandom.current().nextDouble(-wander, wander) / 2));
 			drift.schedule(driftSeconds(), driftSeconds());
 		}
+	}
+
+	/** True while the turn is still working its way onto the heading. */
+	private boolean settling() {
+		return settleError != 0;
+	}
+
+	private void aimAt(double yaw) {
+		aimAt(yaw, pitch.get().floatValue());
+	}
+
+	private void aimAt(double yaw, float atPitch) {
+		rotations.startAngles((float) Mth.wrapDegrees(yaw), atPitch);
 	}
 
 	private long driftSeconds() {
@@ -306,7 +336,8 @@ public class AutoFarmer extends Feature {
 	protected void onToggle() {
 		laneYaw = Float.NaN;
 		legTarget = Float.NaN;
-		overshooting = false;
+		settleError = 0;
+		settleLeft = 0;
 		reversed = false;
 		turning = false;
 		turnStart = null;
