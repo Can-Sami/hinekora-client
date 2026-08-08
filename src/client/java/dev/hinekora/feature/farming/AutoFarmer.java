@@ -121,9 +121,8 @@ public class AutoFarmer extends Feature {
 			"Keep moving while the camera swings, instead of stopping to turn", true);
 	private final Setting.Num anticipate = numSetting("Turn early",
 			"Start the turn this far before the corner; 0 waits for the bump", 1.0, 0, 3, 0.1, "blocks");
-	private final Setting.Num plotLength = numSetting("Plot length",
-			"Warp back once the pass has run this far from where it started; 0 never warps",
-			0, 0, 200, 5, "blocks");
+	private final Setting.Num plotRows = numSetting("Plot rows",
+			"Warp back after farming this many rows; 0 never warps", 0, 0, 64, 1, "rows");
 	private final Setting.Choice warpCommand = choiceSetting("Warp home",
 			"Command used to get back to the plot when the pass ends", List.of(
 					new Setting.Choice.Option("/warp garden", "The Garden"),
@@ -161,9 +160,9 @@ public class AutoFarmer extends Feature {
 	/** Times the leave pause, the warp settle and the resume grace; only one runs at a time. */
 	private final Timing trek = new Timing();
 	private final RouteWalker walker = new RouteWalker(() -> turnSpeed.get());
-	/** Where this pass began, and how far it may run before turning back. */
-	private Vec3 passStart;
-	private double passLimit;
+	/** Rows farmed this pass, and how many it will run for; -1 until a pass starts. */
+	private int rowsDone;
+	private int rowsLimit = -1;
 
 	public AutoFarmer() {
 		super("AutoFarm", Category.FARMING, "Farms a lane and turns at the end of it", GLFW.GLFW_KEY_UNKNOWN);
@@ -188,8 +187,8 @@ public class AutoFarmer extends Feature {
 			roundTrip(mc);
 			return;
 		}
-		if (passStart == null) {
-			startPass(player);
+		if (rowsLimit < 0) {
+			startPass();
 		}
 
 		if (Float.isNaN(laneYaw)) {
@@ -251,7 +250,8 @@ public class AutoFarmer extends Feature {
 			return;
 		}
 		stallTicks = 0;
-		if (endOfPass(player)) {
+		rowsDone++;
+		if (endOfPass()) {
 			return;
 		}
 		turning = true;
@@ -265,16 +265,18 @@ public class AutoFarmer extends Feature {
 	}
 
 	/**
-	 * Whether the pass has run its length, and if so, start heading home.
+	 * Whether the plot has been covered, and if so, start heading home.
 	 *
-	 * <p>Called only where a lane ends, never the moment the distance is crossed.
-	 * Leaving from a corner is both where a person would stop and the least
-	 * repeatable place to do it: the corner already lands somewhere different
-	 * every lap, so the warp is never sent twice from the same block.
+	 * <p>Rows, not distance: a plot is walked as a zigzag, so how far you are from
+	 * where you started rises and falls with every row and says nothing about how
+	 * much of the plot is left. How many rows you have turned at says exactly that.
+	 *
+	 * <p>Only ever called where a row ends, which is also where a person would
+	 * stop — and the least repeatable place to do it, since the aim jitter puts
+	 * that corner on a different block every lap.
 	 */
-	private boolean endOfPass(LocalPlayer player) {
-		if (plotLength.get() <= 0 || passStart == null
-				|| Math.hypot(player.getX() - passStart.x, player.getZ() - passStart.z) < passLimit) {
+	private boolean endOfPass() {
+		if (plotRows.get() <= 0 || rowsDone < rowsLimit) {
 			return false;
 		}
 		trip = Trip.LEAVING;
@@ -306,7 +308,7 @@ public class AutoFarmer extends Feature {
 				Route home = Route.find(RETURN_ROUTE);
 				if (home == null) {
 					trip = Trip.FARMING;
-					startPass(mc.player);
+					startPass();
 					gate.schedule(RESUME_MIN_MS, RESUME_MAX_MS);
 					return;
 				}
@@ -318,7 +320,7 @@ public class AutoFarmer extends Feature {
 				if (walker.finished()) {
 					walker.stop(mc);
 					trip = Trip.FARMING;
-					startPass(mc.player);
+					startPass();
 					gate.schedule(RESUME_MIN_MS, RESUME_MAX_MS);
 				}
 			}
@@ -328,13 +330,13 @@ public class AutoFarmer extends Feature {
 	}
 
 	/**
-	 * Start a fresh pass from here. Its length is drawn anew each lap, so the plot
-	 * is not abandoned at the same distance — and therefore not at the same spot —
-	 * twice running.
+	 * Start a fresh pass. It runs a row either side of the set count, so the plot
+	 * is not left on the same row — and so not from the same corner — twice over.
 	 */
-	private void startPass(LocalPlayer player) {
-		passStart = player.position();
-		passLimit = plotLength.get() * ThreadLocalRandom.current().nextDouble(0.92, 1.06);
+	private void startPass() {
+		rowsDone = 0;
+		rowsLimit = Math.max(1, (int) Math.round(plotRows.get())
+				+ ThreadLocalRandom.current().nextInt(-1, 2));
 		laneYaw = Float.NaN;
 		legTarget = Float.NaN;
 		settleError = 0;
@@ -346,9 +348,9 @@ public class AutoFarmer extends Feature {
 	}
 
 	/**
-	 * How far this pass has run, against the length that ends it. With no length
-	 * set it is just the distance, which is how you find out what to set: farm to
-	 * the far end of the plot once and read the number off.
+	 * Rows farmed this pass, against the count that ends it. With no count set it
+	 * is just the tally, which is how you find the number to set: farm the plot
+	 * once and read off what it says at the far corner.
 	 */
 	@Override
 	public String status() {
@@ -357,13 +359,8 @@ public class AutoFarmer extends Feature {
 					? "walking back " + (walker.leg() + 1) + "/" + walker.legs()
 					: "warping home";
 		}
-		LocalPlayer player = Minecraft.getInstance().player;
-		if (passStart == null || player == null) {
-			return "";
-		}
-		long run = Math.round(Math.hypot(player.getX() - passStart.x, player.getZ() - passStart.z));
-		return plotLength.get() > 0 ? run + "/" + Math.round(plotLength.get()) + " blocks"
-				: run + " blocks";
+		return plotRows.get() > 0 ? rowsDone + "/" + Math.round(plotRows.get()) + " rows"
+				: rowsDone + " rows";
 	}
 
 	@Override
@@ -491,7 +488,7 @@ public class AutoFarmer extends Feature {
 		trip = Trip.FARMING;
 		trek.clear();
 		walker.stop(Minecraft.getInstance());
-		passStart = null; // the next tick starts a pass from wherever we are standing
+		rowsLimit = -1; // the next tick starts a fresh pass
 		laneYaw = Float.NaN;
 		legTarget = Float.NaN;
 		settleError = 0;
