@@ -2,9 +2,14 @@ package dev.hinekora.util;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
+
+import java.util.List;
 
 /**
  * Clicking things inside an open chest GUI, the way the menu macros need
@@ -41,6 +46,21 @@ public final class Containers {
 	public static boolean isContainerSlot(Minecraft mc, AbstractContainerMenu menu, int slot) {
 		return slot >= 0 && slot < menu.slots.size()
 				&& menu.getSlot(slot).container != mc.player.getInventory();
+	}
+
+	/** A slot's tooltip lines as plain text, without formatting; empty if it has none. */
+	public static List<String> lore(AbstractContainerMenu menu, int slot) {
+		ItemLore lore = itemAt(menu, slot).get(DataComponents.LORE);
+		return lore == null ? List.of() : lore.lines().stream().map(Component::getString).toList();
+	}
+
+	/**
+	 * True if any tooltip line contains the text. Hypixel says what a menu button
+	 * will do in its lore — "Click to play!", "Experiments on cooldown!" — so this
+	 * is how a macro tells an available button from a dead one.
+	 */
+	public static boolean loreContains(AbstractContainerMenu menu, int slot, String text) {
+		return lore(menu, slot).stream().anyMatch(line -> line.contains(text));
 	}
 
 	/** Index of the first slot whose item name contains the text, or -1. */
