@@ -114,7 +114,8 @@ public class StatusHud extends Feature {
 		for (Feature feature : HinekoraClient.FEATURES) {
 			// listing ourselves is redundant: the panel being on screen already says so
 			if (feature != this && feature.enabled()) {
-				rows.add(new Row(feature.name(), INK));
+				String status = feature.status();
+				rows.add(new Row(status.isEmpty() ? feature.name() : feature.name() + "  " + status, INK));
 			}
 		}
 		if (rows.size() == 1) {

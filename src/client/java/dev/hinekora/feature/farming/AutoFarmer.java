@@ -164,7 +164,6 @@ public class AutoFarmer extends Feature {
 	/** Where this pass began, and how far it may run before turning back. */
 	private Vec3 passStart;
 	private double passLimit;
-	private boolean warnedNoRoute;
 
 	public AutoFarmer() {
 		super("AutoFarm", Category.FARMING, "Farms a lane and turns at the end of it", GLFW.GLFW_KEY_UNKNOWN);
@@ -278,15 +277,6 @@ public class AutoFarmer extends Feature {
 				|| Math.hypot(player.getX() - passStart.x, player.getZ() - passStart.z) < passLimit) {
 			return false;
 		}
-		if (Route.find(RETURN_ROUTE) == null) {
-			// warping with no way back would strand the macro at the warp point
-			if (!warnedNoRoute) {
-				warnedNoRoute = true;
-				say(player, "no '" + RETURN_ROUTE + "' route yet — walk from the warp to the plot,"
-						+ " running /hroute add " + RETURN_ROUTE + " at each corner");
-			}
-			return false;
-		}
 		trip = Trip.LEAVING;
 		trek.schedule(LEAVE_MIN_MS, LEAVE_MAX_MS);
 		return true;
@@ -308,11 +298,20 @@ public class AutoFarmer extends Feature {
 			}
 			case WARPING -> {
 				idle(mc.options);
-				Route home = Route.find(RETURN_ROUTE);
-				if (trek.ready() && home != null) {
-					walker.start(home);
-					trip = Trip.RETURNING;
+				if (!trek.ready()) {
+					return;
 				}
+				// Most warps drop you where the plot starts, so there is nothing to walk.
+				// A route is for the ones that do not — record one only if you need it.
+				Route home = Route.find(RETURN_ROUTE);
+				if (home == null) {
+					trip = Trip.FARMING;
+					startPass(mc.player);
+					gate.schedule(RESUME_MIN_MS, RESUME_MAX_MS);
+					return;
+				}
+				walker.start(home);
+				trip = Trip.RETURNING;
 			}
 			case RETURNING -> {
 				walker.tick(mc);
@@ -344,6 +343,27 @@ public class AutoFarmer extends Feature {
 		turning = false;
 		turnStart = null;
 		stallTicks = 0;
+	}
+
+	/**
+	 * How far this pass has run, against the length that ends it. With no length
+	 * set it is just the distance, which is how you find out what to set: farm to
+	 * the far end of the plot once and read the number off.
+	 */
+	@Override
+	public String status() {
+		if (trip != Trip.FARMING) {
+			return trip == Trip.RETURNING
+					? "walking back " + (walker.leg() + 1) + "/" + walker.legs()
+					: "warping home";
+		}
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (passStart == null || player == null) {
+			return "";
+		}
+		long run = Math.round(Math.hypot(player.getX() - passStart.x, player.getZ() - passStart.z));
+		return plotLength.get() > 0 ? run + "/" + Math.round(plotLength.get()) + " blocks"
+				: run + " blocks";
 	}
 
 	@Override
@@ -472,7 +492,6 @@ public class AutoFarmer extends Feature {
 		trek.clear();
 		walker.stop(Minecraft.getInstance());
 		passStart = null; // the next tick starts a pass from wherever we are standing
-		warnedNoRoute = false;
 		laneYaw = Float.NaN;
 		legTarget = Float.NaN;
 		settleError = 0;

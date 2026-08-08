@@ -128,6 +128,14 @@ public abstract class Feature {
 	}
 
 	/**
+	 * A short live readout for the HUD — progress, phase, a distance — or empty.
+	 * Called from the render thread, so it must only read immutable state.
+	 */
+	public String status() {
+		return "";
+	}
+
+	/**
 	 * Whether the world change happening right now is one this feature asked for.
 	 * A new world normally stands every macro down, because it means the player
 	 * was moved somewhere they did not choose — but a macro that warped on purpose
