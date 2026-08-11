@@ -12,6 +12,7 @@ import dev.hinekora.feature.mining.AutoMiner;
 import dev.hinekora.feature.mining.CommissionMacro;
 import dev.hinekora.feature.mining.MineCommand;
 import dev.hinekora.feature.qol.InventoryWalk;
+import dev.hinekora.feature.qol.ViewLock;
 import dev.hinekora.feature.skills.AutoExperiments;
 import dev.hinekora.feature.skills.AutoHarp;
 import dev.hinekora.feature.visual.EntityEsp;
@@ -56,6 +57,7 @@ public class HinekoraClient implements ClientModInitializer {
 					new AutoHarp(),
 					new AutoExperiments(),
 					new InventoryWalk(),
+					new ViewLock(),
 					new RouteRunner(),
 					new Failsafe())
 			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))

@@ -3,7 +3,8 @@
 	"package": "dev.hinekora.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"client.ClientPacketListenerMixin"
+		"client.ClientPacketListenerMixin",
+		"client.MouseHandlerMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
