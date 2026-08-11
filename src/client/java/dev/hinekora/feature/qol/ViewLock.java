@@ -4,7 +4,10 @@ import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.safety.Alert;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.Locale;
@@ -22,6 +25,8 @@ import java.util.Locale;
 public class ViewLock extends Feature {
 	/** The enabled instance, or null. Written on toggle, read on the input path. */
 	private static volatile ViewLock active;
+	/** Wider than any float round-trip, far narrower than a shove of the camera. */
+	private static final float EXTERNAL_DEGREES = 0.05f;
 
 	private final Setting.Bool aimFirst = boolSetting("Aim first",
 			"Turn to the angles below before locking; off just freezes where you already look", false);
@@ -33,6 +38,10 @@ public class ViewLock extends Feature {
 			"How fast the camera swings onto those angles", 180, 60, 540, 20, "°/s");
 
 	private final Rotations rotations = new Rotations(() -> turnSpeed.get());
+	/** The angles being held, once the freeze is on them. */
+	private float heldYaw;
+	private float heldPitch;
+	private boolean held;
 
 	public ViewLock() {
 		super("ViewLock", Category.QOL, "Holds the view still until you turn it off",
@@ -52,11 +61,38 @@ public class ViewLock extends Feature {
 
 	@Override
 	public void tick(Minecraft mc) {
-		// the mouse block holds the angle by itself once we are on it, so let the
-		// controller go rather than leaving it re-deciding a settled aim every frame
-		if (rotations.aiming() && rotations.done(mc.player)) {
-			rotations.stop();
+		if (rotations.aiming()) {
+			// the mouse block holds the angle by itself once we are on it, so let the
+			// controller go rather than leave it re-deciding a settled aim every frame
+			if (rotations.done(mc.player)) {
+				rotations.stop();
+				hold(mc.player);
+			}
+			return;
 		}
+		// a macro steering the same camera owns it; follow it rather than calling
+		// its work an intrusion
+		if (!held || otherDrivesView()) {
+			hold(mc.player);
+			return;
+		}
+		if (Math.abs(Mth.wrapDegrees(mc.player.getYRot() - heldYaw)) <= EXTERNAL_DEGREES
+				&& Math.abs(mc.player.getXRot() - heldPitch) <= EXTERNAL_DEGREES) {
+			return;
+		}
+		// Nothing on this client can move a held view, so this came off the wire.
+		// Hand the mouse straight back: staying frozen at whatever angle you were
+		// just turned to is the one thing a person would never do, and the release
+		// itself moves nothing, so there is no reason to wait out a delay first.
+		toggle(mc);
+		Alert.soft(mc, "ViewLock: your view was turned from the server — lock released");
+	}
+
+	/** Take the angles the freeze is now responsible for holding. */
+	private void hold(LocalPlayer player) {
+		heldYaw = player.getYRot();
+		heldPitch = player.getXRot();
+		held = true;
 	}
 
 	@Override
@@ -72,6 +108,7 @@ public class ViewLock extends Feature {
 	@Override
 	protected void onToggle() {
 		rotations.stop();
+		held = false;
 		active = enabled() ? this : null;
 		if (enabled() && aimFirst.get()) {
 			rotations.startAngles(yaw.get().floatValue(), pitch.get().floatValue());

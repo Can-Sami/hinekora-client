@@ -1,6 +1,5 @@
 package dev.hinekora.feature.farming;
 
-import dev.hinekora.HinekoraClient;
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
@@ -198,7 +197,7 @@ public class AutoFarmer extends Feature {
 			laneYaw = twoAngle() ? legYaw() : Math.round(player.getYRot() / 90f) * 90f;
 		}
 		// while another feature is steering, holding an absolute angle would just fight it
-		if (lockYaw.get() && !otherFeatureRotating()) {
+		if (lockYaw.get() && !otherDrivesView()) {
 			aimLane(mc, Float.isNaN(legTarget));
 		}
 		attack(options, true);
@@ -471,16 +470,6 @@ public class AutoFarmer extends Feature {
 	private long driftSeconds() {
 		double seconds = driftEvery.get();
 		return (long) (seconds * 1000 * ThreadLocalRandom.current().nextDouble(0.7, 1.3));
-	}
-
-	/** Another feature aiming the same camera would only fight the yaw lock. */
-	private boolean otherFeatureRotating() {
-		for (Feature feature : HinekoraClient.FEATURES) {
-			if (feature != this && feature.enabled() && feature.drivesView()) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	@Override

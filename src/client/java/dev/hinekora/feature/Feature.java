@@ -112,6 +112,16 @@ public abstract class Feature {
 		return false;
 	}
 
+	/** Whether some other enabled feature is steering the camera right now. */
+	public final boolean otherDrivesView() {
+		for (Feature feature : dev.hinekora.HinekoraClient.FEATURES) {
+			if (feature != this && feature.enabled() && feature.drivesView()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** Whether this feature is on when the game starts. See the constructor. */
 	public boolean defaultEnabled() {
 		return false;
