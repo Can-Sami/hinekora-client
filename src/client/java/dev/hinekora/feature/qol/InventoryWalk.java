@@ -1,6 +1,5 @@
 package dev.hinekora.feature.qol;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
@@ -51,17 +50,17 @@ public class InventoryWalk extends Feature {
 		Window window = mc.getWindow();
 		Options options = mc.options;
 		keys.hold(options,
-				pressed(window, options.keyUp),
-				pressed(window, options.keyDown),
-				pressed(window, options.keyRight),
-				pressed(window, options.keyLeft));
+				Keys.physicallyDown(window, options.keyUp),
+				Keys.physicallyDown(window, options.keyDown),
+				Keys.physicallyDown(window, options.keyRight),
+				Keys.physicallyDown(window, options.keyLeft));
 		if (includeSprint.get()) {
-			keys.sprint(options, pressed(window, options.keySprint));
+			keys.sprint(options, Keys.physicallyDown(window, options.keySprint));
 		}
 		if (includeJump.get()) {
 			// Keys has no jump hold of its own, but its release() clears keyJump
 			// too, and hold() above has already marked us as holding
-			options.keyJump.setDown(pressed(window, options.keyJump));
+			options.keyJump.setDown(Keys.physicallyDown(window, options.keyJump));
 		}
 	}
 
@@ -92,22 +91,9 @@ public class InventoryWalk extends Feature {
 		for (KeyMapping mapping : new KeyMapping[] {
 				options.keyUp, options.keyDown, options.keyLeft, options.keyRight,
 				options.keySprint, options.keyJump }) {
-			if (pressed(window, mapping)) {
+			if (Keys.physicallyDown(window, mapping)) {
 				mapping.setDown(true);
 			}
 		}
-	}
-
-	/** True while the player's finger is actually on the key bound to {@code mapping}. */
-	private static boolean pressed(Window window, KeyMapping mapping) {
-		if (mapping.isUnbound()) {
-			return false;
-		}
-		// KeyMapping only exposes getDefaultKey(); saveString() is the live bind's name
-		InputConstants.Key key = InputConstants.getKey(mapping.saveString());
-		// ponytail: keyboard binds only; a movement key bound to a mouse button reads as
-		// up, since glfwGetKey cannot see it. Add glfwGetMouseButton if anyone binds one.
-		return key.getType() == InputConstants.Type.KEYSYM
-				&& InputConstants.isKeyDown(window, key.getValue());
 	}
 }

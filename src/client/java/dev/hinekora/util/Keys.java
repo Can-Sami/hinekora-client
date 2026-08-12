@@ -1,5 +1,7 @@
 package dev.hinekora.util;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
@@ -114,6 +116,19 @@ public final class Keys {
 				-dx * Math.sin(yaw) + dz * Math.cos(yaw),
 				-dx * Math.cos(yaw) - dz * Math.sin(yaw),
 		};
+	}
+
+	/** True while the player's finger is actually on the key bound to {@code mapping}. */
+	public static boolean physicallyDown(Window window, KeyMapping mapping) {
+		if (mapping.isUnbound()) {
+			return false;
+		}
+		// KeyMapping only exposes getDefaultKey(); saveString() is the live bind's name
+		InputConstants.Key key = InputConstants.getKey(mapping.saveString());
+		// ponytail: keyboard binds only; a movement key bound to a mouse button reads as
+		// up, since glfwGetKey cannot see it. Add glfwGetMouseButton if anyone binds one.
+		return key.getType() == InputConstants.Type.KEYSYM
+				&& InputConstants.isKeyDown(window, key.getValue());
 	}
 
 	/** Press-and-release a keybind once, the way a real key tap reaches the game. */

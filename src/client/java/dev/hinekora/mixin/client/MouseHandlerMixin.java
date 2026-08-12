@@ -1,6 +1,6 @@
 package dev.hinekora.mixin.client;
 
-import dev.hinekora.feature.qol.ViewLock;
+import dev.hinekora.feature.qol.InputLock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.player.LocalPlayer;
@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Puts back the view angles the mouse just moved, when {@link ViewLock} says the
+ * Puts back the view angles the mouse just moved, when {@link InputLock} says the
  * view is held.
  *
  * <p>Restoring around the turn rather than cancelling it keeps the rest of what
@@ -39,7 +39,7 @@ public abstract class MouseHandlerMixin {
 	@Inject(method = "turnPlayer", at = @At("HEAD"))
 	private void hinekora$beforeTurn(double sensitivity, CallbackInfo ci) {
 		LocalPlayer player = Minecraft.getInstance().player;
-		hinekora$held = player != null && ViewLock.holding();
+		hinekora$held = player != null && InputLock.holding();
 		if (hinekora$held) {
 			hinekora$yRot = player.getYRot();
 			hinekora$xRot = player.getXRot();
