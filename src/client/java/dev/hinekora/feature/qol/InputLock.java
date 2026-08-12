@@ -126,13 +126,17 @@ public class InputLock extends Feature {
 			}
 			wasDown[i] = down;
 		}
-		// vanilla drops the key when the finger leaves it, and releaseAll() drops it
-		// when any screen opens; re-pressing every tick is what makes it a latch
-		if (latchedFwd != null) {
-			keys.set(latchedFwd, true);
-		}
-		if (latchedSide != null) {
-			keys.set(latchedSide, true);
+		// vanilla drops the key when the finger leaves it; re-pressing every tick is
+		// what makes it a latch. With a screen up (inventory, chat) stay released,
+		// as vanilla's releaseAll wants — walking through a GUI is InventoryWalk's
+		// job — and pick the latch back up when the screen closes.
+		if (mc.screen == null) {
+			if (latchedFwd != null) {
+				keys.set(latchedFwd, true);
+			}
+			if (latchedSide != null) {
+				keys.set(latchedSide, true);
+			}
 		}
 	}
 
