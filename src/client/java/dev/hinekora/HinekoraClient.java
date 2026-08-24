@@ -8,6 +8,7 @@ import dev.hinekora.feature.combat.AutoAttack;
 import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
 import dev.hinekora.feature.fishing.AutoFisher;
+import dev.hinekora.feature.fishing.BeachBall;
 import dev.hinekora.feature.mining.AutoMiner;
 import dev.hinekora.feature.mining.CommissionMacro;
 import dev.hinekora.feature.mining.MineCommand;
@@ -50,6 +51,7 @@ public class HinekoraClient implements ClientModInitializer {
 					new CommissionMacro(),
 					new AutoFarmer(),
 					new AutoFisher(),
+					new BeachBall(),
 					new AutoAttack(),
 					new AutoClicker(),
 					new EntityEsp(),
