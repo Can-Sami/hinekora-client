@@ -7,6 +7,7 @@ import dev.hinekora.feature.Setting;
 import dev.hinekora.safety.Alert;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
@@ -20,6 +21,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.phys.AABB;
 import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -47,7 +50,8 @@ public class BeachBall extends Feature {
 	/** Skin hash inside the ball skull's profile; the one thing that tells it from any other stand. */
 	private static final String BALL_TEXTURE = "2adf9d71367cd6e505fb48caaa5acdcdff2a09f66c488daf04d045ee0bf528e1";
 	private static final String ITEM_NAME = "Bouncy Beach Ball";
-	private static final Pattern BOUNCES_LINE = Pattern.compile("Bounces: (\\d+)");
+	private static final Logger LOGGER = LoggerFactory.getLogger("hinekora");
+	private static final Pattern BOUNCES_LINE = Pattern.compile("Bounces:?\\s*(\\d+)");
 	/** A fresh ball starts above the thrower's head; anything further off is someone else's. */
 	private static final double ADOPT_RADIUS = 3;
 	private static final double SCAN_HEIGHT = 30;
@@ -105,9 +109,24 @@ public class BeachBall extends Feature {
 				GLFW.GLFW_KEY_UNKNOWN);
 	}
 
-	/** Every action bar line, from the Gui mixin; the count lives there, not in chat. */
+	/** The last count line logged, so each new one is written once. */
+	private static String lastLogged = "";
+
+	/**
+	 * Every action bar line, from the Gui mixin; the count lives there, not in
+	 * chat. Hypixel's text still carries legacy § colour codes inside the string,
+	 * which getString() keeps, so they are stripped before the digits are read.
+	 */
 	public static void onActionBar(Component message) {
-		Matcher matcher = BOUNCES_LINE.matcher(message.getString());
+		String text = ChatFormatting.stripFormatting(message.getString());
+		if (text == null || !text.contains("ounce")) {
+			return;
+		}
+		if (!text.equals(lastLogged)) {
+			LOGGER.info("BeachBall action bar: {}", message.getString());
+			lastLogged = text;
+		}
+		Matcher matcher = BOUNCES_LINE.matcher(text);
 		if (matcher.find()) {
 			shownBounces = Integer.parseInt(matcher.group(1));
 			shownAt = System.currentTimeMillis();
