@@ -96,6 +96,7 @@ public class HinekoraClient implements ClientModInitializer {
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
+		BeachBall.register(); // the action bar hook, likewise
 		NativePath.init();
 		Route.load();
 		RouteCommand.register();

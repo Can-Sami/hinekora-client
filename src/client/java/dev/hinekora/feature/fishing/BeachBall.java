@@ -7,6 +7,7 @@ import dev.hinekora.feature.Setting;
 import dev.hinekora.safety.Alert;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
@@ -24,6 +25,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Plays the Year of the Seal Bouncy Beach Ball for Fishy Treats. Throws the
@@ -33,22 +36,23 @@ import java.util.Locale;
  * chased with the movement keys relative to wherever the player already looks.
  *
  * <p>The ball is the armor stand Hypixel dresses in the beach-ball skull, the
- * same texture SkyHanni's catch helper keys on, and bounces are counted the way
- * it counts them: the ball's motion turning from falling to rising. Where it
- * will come down is the current spot carried along its horizontal drift for
- * the ticks it still has in the air, from its measured speed and pull.
+ * same texture SkyHanni's catch helper keys on. The bounce count is Hypixel's
+ * own, read off the "Bounces: N" line it keeps on the action bar — guessing it
+ * from the ball's motion over-counts on interpolation jitter and stopped rounds
+ * short. Where the ball will come down is its current spot carried along its
+ * horizontal drift for the ticks it still has in the air, from its measured
+ * speed and pull.
  */
 public class BeachBall extends Feature {
 	/** Skin hash inside the ball skull's profile; the one thing that tells it from any other stand. */
 	private static final String BALL_TEXTURE = "2adf9d71367cd6e505fb48caaa5acdcdff2a09f66c488daf04d045ee0bf528e1";
 	private static final String ITEM_NAME = "Bouncy Beach Ball";
+	private static final Pattern BOUNCES_LINE = Pattern.compile("Bounces: (\\d+)");
 	/** A fresh ball starts above the thrower's head; anything further off is someone else's. */
 	private static final double ADOPT_RADIUS = 3;
 	private static final double SCAN_HEIGHT = 30;
 	/** Under the ball to within this, horizontally, counts as there. */
 	private static final double UNDER = 0.2;
-	/** Ticks between two motion reversals for the second to count as its own bounce. */
-	private static final int BOUNCE_GAP_TICKS = 10;
 	/** Pull per tick² assumed until the ball has been watched long enough to measure it. */
 	private static final double DEFAULT_GRAVITY = 0.04;
 	/** Never chase further than this from where the ball was thrown. */
@@ -59,8 +63,16 @@ public class BeachBall extends Feature {
 	private static final long ROUND_TIMEOUT_MS = 15_000;
 	private static final int MAX_FAILED_THROWS = 3;
 
+	/** The count Hypixel last put on the action bar, and when. Written on the main thread by the chat hook. */
+	private static volatile int shownBounces;
+	private static volatile long shownAt;
+
 	private final Setting.Num bounces = numSetting("Bounces",
 			"Let the ball drop after this many; treats cap at 40", 40, 1, 200, 1, "");
+	private final Setting.Num spread = numSetting("Spread",
+			"Vary the stop point by up to this many bounces either way, picked fresh each ball", 2, 0, 10, 1, "±");
+	private final Setting.Num reactionMs = numSetting("Reaction",
+			"Stand still about this long after each bounce before moving under the ball again", 150, 0, 600, 10, "ms");
 	private final Setting.Bool sneak = boolSetting("Sneak",
 			"Hold sneak while chasing the ball", true);
 
@@ -69,23 +81,40 @@ public class BeachBall extends Feature {
 	private State state = State.THROW;
 	private final Keys keys = new Keys();
 	private final Timing delay = new Timing();
+	private final Timing reaction = new Timing();
 	/** Entity id of the ball in play, or -1. */
 	private int ballId = -1;
 	private int bounceCount;
+	/** Bounces to stop at this round: the setting, spread applied. */
+	private int target;
+	private long adoptedAt;
 	private int failedThrows;
 	private long thrownAt;
 	private long missingSince;
 	private double throwX;
 	private double throwZ;
-	/** Ball motion from the last tick: vertical speed, whether it was going up, ticks since the last bounce. */
+	/** Ball motion from the last tick: vertical speed and whether it was going up. */
 	private double lastVy;
 	private boolean rising;
-	private int ticksSinceBounce;
 	private double gravity = DEFAULT_GRAVITY;
 
 	public BeachBall() {
 		super("BeachBall", Category.FISHING, "Bounces the Bouncy Beach Ball to the treat cap, on a loop",
 				GLFW.GLFW_KEY_UNKNOWN);
+	}
+
+	/** Hook the action bar once, at init; the count line lands there, not in chat. */
+	public static void register() {
+		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+			if (!overlay) {
+				return;
+			}
+			Matcher matcher = BOUNCES_LINE.matcher(message.getString());
+			if (matcher.find()) {
+				shownBounces = Integer.parseInt(matcher.group(1));
+				shownAt = System.currentTimeMillis();
+			}
+		});
 	}
 
 	@Override
@@ -106,10 +135,13 @@ public class BeachBall extends Feature {
 		LocalPlayer player = mc.player;
 		if (ball != null) {
 			ballId = ball.getId();
+			adoptedAt = System.currentTimeMillis();
 			bounceCount = 0;
+			int wobble = spread.get().intValue();
+			target = Math.max(1, bounces.get().intValue() + (int) Timing.random(-wobble, wobble));
 			lastVy = 0;
 			rising = true;
-			ticksSinceBounce = BOUNCE_GAP_TICKS;
+			reaction.clear();
 			failedThrows = 0;
 			state = State.TRACK;
 			return;
@@ -156,26 +188,32 @@ public class BeachBall extends Feature {
 			return;
 		}
 		double vy = ball.getY() - ball.yo;
-		// a bounce is the ball turning upward; a reversal right after one is the
-		// interpolation settling, not a second hit
-		if (vy > 0 && !rising && ticksSinceBounce >= BOUNCE_GAP_TICKS) {
-			bounceCount++;
-			ticksSinceBounce = 0;
-		} else if (rising && vy < 0) {
+		if (rising && vy < 0) {
 			// free flight from up to down is where the pull shows cleanly; settle on it
 			gravity = Mth.lerp(0.2, gravity, Mth.clamp(lastVy - vy, 0.005, 0.15));
 		}
 		rising = vy > 0;
 		lastVy = vy;
-		ticksSinceBounce++;
 
-		if (bounceCount >= bounces.get().intValue()) {
+		// only a count put up since this ball went up is this ball's; the last
+		// round's final line can linger on the bar for a moment
+		if (shownAt > adoptedAt && shownBounces > bounceCount) {
+			bounceCount = shownBounces;
+			long pause = Math.round(reactionMs.get());
+			reaction.schedule(pause * 6 / 10, pause * 14 / 10);
+		}
+		if (bounceCount >= target) {
 			missingSince = System.currentTimeMillis();
 			state = State.MISS;
 			return;
 		}
+		keys.sneak(mc.options, sneak.get());
 		if (Math.hypot(player.getX() - throwX, player.getZ() - throwZ) > LEASH) {
-			keys.release(mc.options); // wandered too far; let this one go
+			keys.hold(mc.options, false, false, false, false); // wandered too far; let this one go
+			return;
+		}
+		if (!reaction.ready()) {
+			keys.hold(mc.options, false, false, false, false); // a person takes a beat after a hit
 			return;
 		}
 		double ticksLeft = ticksUntilHeadHeight(ball, player);
@@ -186,7 +224,6 @@ public class BeachBall extends Feature {
 		} else {
 			keys.hold(mc.options, false, false, false, false);
 		}
-		keys.sneak(mc.options, sneak.get());
 	}
 
 	/** Ticks until the ball is back down at head height, on its last measured speed and pull. */
@@ -288,13 +325,14 @@ public class BeachBall extends Feature {
 	@Override
 	public String status() {
 		return String.format(Locale.ROOT, "%s %d/%d",
-				state.name().toLowerCase(Locale.ROOT), bounceCount, bounces.get().intValue());
+				state.name().toLowerCase(Locale.ROOT), bounceCount, state == State.THROW ? bounces.get().intValue() : target);
 	}
 
 	@Override
 	protected void onToggle() {
 		keys.release(Minecraft.getInstance().options);
 		delay.clear();
+		reaction.clear();
 		state = State.THROW;
 		ballId = -1;
 		bounceCount = 0;
