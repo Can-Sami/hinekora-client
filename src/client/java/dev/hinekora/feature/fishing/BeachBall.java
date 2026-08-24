@@ -7,10 +7,10 @@ import dev.hinekora.feature.Setting;
 import dev.hinekora.safety.Alert;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -61,11 +61,13 @@ public class BeachBall extends Feature {
 	private static final double CLEAR = 2;
 	private static final long BALL_APPEAR_MS = 3000;
 	private static final long ROUND_TIMEOUT_MS = 15_000;
+	/** Longer than any round to the cap takes; past it the counter is not being read, so drop the ball. */
+	private static final long TRACK_TIMEOUT_MS = 90_000;
 	private static final int MAX_FAILED_THROWS = 3;
 
-	/** The count Hypixel last put on the action bar, and when. Written on the main thread by the chat hook. */
-	private static volatile int shownBounces;
-	private static volatile long shownAt;
+	/** The count Hypixel last put on the action bar, and when. Written on the main thread by the Gui hook. */
+	private static int shownBounces;
+	private static long shownAt;
 
 	private final Setting.Num bounces = numSetting("Bounces",
 			"Let the ball drop after this many; treats cap at 40", 40, 1, 200, 1, "");
@@ -103,18 +105,13 @@ public class BeachBall extends Feature {
 				GLFW.GLFW_KEY_UNKNOWN);
 	}
 
-	/** Hook the action bar once, at init; the count line lands there, not in chat. */
-	public static void register() {
-		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-			if (!overlay) {
-				return;
-			}
-			Matcher matcher = BOUNCES_LINE.matcher(message.getString());
-			if (matcher.find()) {
-				shownBounces = Integer.parseInt(matcher.group(1));
-				shownAt = System.currentTimeMillis();
-			}
-		});
+	/** Every action bar line, from the Gui mixin; the count lives there, not in chat. */
+	public static void onActionBar(Component message) {
+		Matcher matcher = BOUNCES_LINE.matcher(message.getString());
+		if (matcher.find()) {
+			shownBounces = Integer.parseInt(matcher.group(1));
+			shownAt = System.currentTimeMillis();
+		}
 	}
 
 	@Override
@@ -203,6 +200,12 @@ public class BeachBall extends Feature {
 			reaction.schedule(pause * 6 / 10, pause * 14 / 10);
 		}
 		if (bounceCount >= target) {
+			missingSince = System.currentTimeMillis();
+			state = State.MISS;
+			return;
+		}
+		if (System.currentTimeMillis() - adoptedAt > TRACK_TIMEOUT_MS) {
+			Alert.soft(mc, "BeachBall: no bounce count seen on the action bar; dropping this ball");
 			missingSince = System.currentTimeMillis();
 			state = State.MISS;
 			return;
