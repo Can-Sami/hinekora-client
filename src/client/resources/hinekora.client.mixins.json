@@ -3,6 +3,7 @@
 	"package": "dev.hinekora.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
+		"client.ChatComponentMixin",
 		"client.ClientPacketListenerMixin",
 		"client.GuiMixin",
 		"client.MouseHandlerMixin"

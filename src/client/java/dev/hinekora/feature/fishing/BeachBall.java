@@ -9,7 +9,9 @@ import dev.hinekora.util.Keys;
 import dev.hinekora.util.Timing;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -20,6 +22,7 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,18 +48,26 @@ import java.util.regex.Pattern;
  * short. Where the ball will come down is its current spot carried along its
  * horizontal drift for the ticks it still has in the air, from its measured
  * speed and pull.
+ *
+ * <p>Hypixel refuses the throw without open space around the player, so before
+ * each one the spot is checked for clearance and, if it is short, the nearest
+ * open spot within reach is walked to first. A refusal that still gets through
+ * asks for one more block of room and looks again.
  */
 public class BeachBall extends Feature {
+	private static final Logger LOGGER = LoggerFactory.getLogger("hinekora");
 	/** Skin hash inside the ball skull's profile; the one thing that tells it from any other stand. */
 	private static final String BALL_TEXTURE = "2adf9d71367cd6e505fb48caaa5acdcdff2a09f66c488daf04d045ee0bf528e1";
 	private static final String ITEM_NAME = "Bouncy Beach Ball";
-	private static final Logger LOGGER = LoggerFactory.getLogger("hinekora");
 	private static final Pattern BOUNCES_LINE = Pattern.compile("Bounces:?\\s*(\\d+)");
+	private static final String NO_SPACE_LINE = "does not have enough space";
 	/** A fresh ball starts above the thrower's head; anything further off is someone else's. */
 	private static final double ADOPT_RADIUS = 3;
 	private static final double SCAN_HEIGHT = 30;
 	/** Under the ball to within this, horizontally, counts as there. */
 	private static final double UNDER = 0.2;
+	/** Close enough to a throw spot to stop walking; tighter and the keys chatter. */
+	private static final double ARRIVED = 0.35;
 	/** Pull per tick² assumed until the ball has been watched long enough to measure it. */
 	private static final double DEFAULT_GRAVITY = 0.04;
 	/** Never chase further than this from where the ball was thrown. */
@@ -67,11 +78,17 @@ public class BeachBall extends Feature {
 	private static final long ROUND_TIMEOUT_MS = 15_000;
 	/** Longer than any round to the cap takes; past it the counter is not being read, so drop the ball. */
 	private static final long TRACK_TIMEOUT_MS = 90_000;
+	/** A straight sneak-walk of a few blocks; past this something is in the way, so throw from here. */
+	private static final long RELOCATE_TIMEOUT_MS = 8000;
 	private static final int MAX_FAILED_THROWS = 3;
 
 	/** The count Hypixel last put on the action bar, and when. Written on the main thread by the Gui hook. */
 	private static int shownBounces;
 	private static long shownAt;
+	/** When Hypixel last refused a throw for want of space. Written on the main thread by the chat hook. */
+	private static long refusedAt;
+	/** The last count line logged, so each new one is written once. */
+	private static String lastLogged = "";
 
 	private final Setting.Num bounces = numSetting("Bounces",
 			"Let the ball drop after this many; treats cap at 40", 40, 1, 200, 1, "");
@@ -81,8 +98,14 @@ public class BeachBall extends Feature {
 			"Stand still about this long after each bounce before moving under the ball again", 150, 0, 600, 10, "ms");
 	private final Setting.Bool sneak = boolSetting("Sneak",
 			"Hold sneak while chasing the ball", true);
+	private final Setting.Num clearance = numSetting("Clearance",
+			"Open blocks needed on every side of the throw spot", 2, 1, 6, 1, "blocks");
+	private final Setting.Num headroom = numSetting("Headroom",
+			"Open blocks needed above the throw spot", 6, 2, 16, 1, "blocks");
+	private final Setting.Num searchRadius = numSetting("Search radius",
+			"How far around to look for an open throw spot when this one is cramped", 6, 2, 16, 1, "blocks");
 
-	private enum State { THROW, TRACK, MISS }
+	private enum State { THROW, RELOCATE, TRACK, MISS }
 
 	private State state = State.THROW;
 	private final Keys keys = new Keys();
@@ -99,6 +122,11 @@ public class BeachBall extends Feature {
 	private long missingSince;
 	private double throwX;
 	private double throwZ;
+	/** Where to throw from next, while walking there. */
+	private Vec3 spot;
+	private long relocatingSince;
+	/** Blocks of room beyond the setting, one more per refusal; our guess at Hypixel's rule met from below. */
+	private int extraClearance;
 	/** Ball motion from the last tick: vertical speed and whether it was going up. */
 	private double lastVy;
 	private boolean rising;
@@ -108,9 +136,6 @@ public class BeachBall extends Feature {
 		super("BeachBall", Category.FISHING, "Bounces the Bouncy Beach Ball to the treat cap, on a loop",
 				GLFW.GLFW_KEY_UNKNOWN);
 	}
-
-	/** The last count line logged, so each new one is written once. */
-	private static String lastLogged = "";
 
 	/**
 	 * Every action bar line, from the Gui mixin; the count lives there, not in
@@ -133,6 +158,13 @@ public class BeachBall extends Feature {
 		}
 	}
 
+	/** Every chat line, from the chat mixin; a refused throw is announced there. */
+	public static void onChat(Component message) {
+		if (message.getString().contains(NO_SPACE_LINE)) {
+			refusedAt = System.currentTimeMillis();
+		}
+	}
+
 	@Override
 	public void tick(Minecraft mc) {
 		if (mc.screen != null) {
@@ -142,6 +174,7 @@ public class BeachBall extends Feature {
 		ArmorStand ball = ball(mc);
 		switch (state) {
 			case THROW -> tickThrow(mc, ball);
+			case RELOCATE -> tickRelocate(mc);
 			case TRACK -> tickTrack(mc, ball);
 			case MISS -> tickMiss(mc, ball);
 		}
@@ -159,6 +192,7 @@ public class BeachBall extends Feature {
 			rising = true;
 			reaction.clear();
 			failedThrows = 0;
+			extraClearance = 0;
 			state = State.TRACK;
 			return;
 		}
@@ -166,15 +200,27 @@ public class BeachBall extends Feature {
 			return;
 		}
 		if (thrownAt != 0) {
-			if (System.currentTimeMillis() - thrownAt < BALL_APPEAR_MS) {
+			boolean refused = refusedAt > thrownAt;
+			if (!refused && System.currentTimeMillis() - thrownAt < BALL_APPEAR_MS) {
 				return; // the ball is on its way from the server
 			}
 			thrownAt = 0;
+			if (refused) {
+				extraClearance++; // Hypixel wants more room than we asked for; ask for more
+			}
 			if (++failedThrows >= MAX_FAILED_THROWS) {
 				toggle(mc);
-				Alert.soft(mc, "BeachBall: no ball appeared after throwing — off");
+				Alert.soft(mc, refused ? "BeachBall: no spot with enough space for the ball — off"
+						: "BeachBall: no ball appeared after throwing — off");
 				return;
 			}
+		}
+		if (!roomy(mc.level, player.blockPosition())) {
+			if (findSpot(mc)) {
+				return; // walking there first
+			}
+			Alert.soft(mc, "BeachBall: no open spot within " + searchRadius.get().intValue()
+					+ " blocks; throwing from here");
 		}
 		int slot = hotbarSlot(player.getInventory());
 		if (slot < 0) {
@@ -195,6 +241,77 @@ public class BeachBall extends Feature {
 		throwX = player.getX();
 		throwZ = player.getZ();
 		delay.schedule(200, 400);
+	}
+
+	/** Sneak-walk to the chosen spot, then throw from there. */
+	private void tickRelocate(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		double dx = spot.x - player.getX();
+		double dz = spot.z - player.getZ();
+		if (Math.hypot(dx, dz) <= ARRIVED
+				|| System.currentTimeMillis() - relocatingSince > RELOCATE_TIMEOUT_MS) {
+			keys.hold(mc.options, false, false, false, false);
+			state = State.THROW;
+			delay.schedule(300, 600);
+			return;
+		}
+		keys.sneak(mc.options, sneak.get());
+		keys.moveToward(dx, dz, player.getYRot(), mc.options);
+	}
+
+	/**
+	 * Pick the nearest open, standable spot on this level within the search
+	 * radius and start walking to it. False when there is none.
+	 */
+	private boolean findSpot(Minecraft mc) {
+		ClientLevel level = mc.level;
+		BlockPos base = mc.player.blockPosition();
+		int radius = searchRadius.get().intValue();
+		BlockPos best = null;
+		int bestDistance = Integer.MAX_VALUE;
+		for (int dx = -radius; dx <= radius; dx++) {
+			for (int dz = -radius; dz <= radius; dz++) {
+				int distance = dx * dx + dz * dz;
+				if (distance >= bestDistance) {
+					continue;
+				}
+				BlockPos pos = base.offset(dx, 0, dz);
+				// ponytail: straight-line walk only; a spot behind a fence is found and then
+				// timed out on. Route through the pathfinder if that turns out to matter.
+				if (passable(level, pos.below()) || !roomy(level, pos)) {
+					continue;
+				}
+				best = pos;
+				bestDistance = distance;
+			}
+		}
+		if (best == null) {
+			return false;
+		}
+		spot = Vec3.atBottomCenterOf(best);
+		relocatingSince = System.currentTimeMillis();
+		state = State.RELOCATE;
+		return true;
+	}
+
+	/** Whether the throw's column of air, the clearance setting wide (plus any refusals) and headroom tall, is open. */
+	private boolean roomy(ClientLevel level, BlockPos pos) {
+		int side = clearance.get().intValue() + extraClearance;
+		int height = headroom.get().intValue();
+		for (int dx = -side; dx <= side; dx++) {
+			for (int dz = -side; dz <= side; dz++) {
+				for (int dy = 0; dy < height; dy++) {
+					if (!passable(level, pos.offset(dx, dy, dz))) {
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	private static boolean passable(ClientLevel level, BlockPos pos) {
+		return level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
 	}
 
 	private void tickTrack(Minecraft mc, ArmorStand ball) {
@@ -347,7 +464,8 @@ public class BeachBall extends Feature {
 	@Override
 	public String status() {
 		return String.format(Locale.ROOT, "%s %d/%d",
-				state.name().toLowerCase(Locale.ROOT), bounceCount, state == State.THROW ? bounces.get().intValue() : target);
+				state.name().toLowerCase(Locale.ROOT), bounceCount,
+				state == State.TRACK || state == State.MISS ? target : bounces.get().intValue());
 	}
 
 	@Override
@@ -359,6 +477,7 @@ public class BeachBall extends Feature {
 		ballId = -1;
 		bounceCount = 0;
 		failedThrows = 0;
+		extraClearance = 0;
 		thrownAt = 0;
 		gravity = DEFAULT_GRAVITY;
 	}
