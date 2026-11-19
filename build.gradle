@@ -55,6 +55,22 @@ dependencies {
 	// Bundled into the jar so the pack needs nothing extra.
 	include implementation("org.brotli:dec:${project.brotli_version}")
 
+	// The recorder's pure pieces (input bookkeeping, frame scaling, file output) are unit tested.
+	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+	testImplementation "org.junit.jupiter:junit-jupiter"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+sourceSets {
+	test {
+		// the code under test is client-only, which splitEnvironmentSourceSets keeps out of main
+		compileClasspath += client.output + client.compileClasspath
+		runtimeClasspath += client.output + client.runtimeClasspath
+	}
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
 }
 
 processResources {
