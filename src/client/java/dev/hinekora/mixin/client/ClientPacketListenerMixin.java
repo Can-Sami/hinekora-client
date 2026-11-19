@@ -1,18 +1,22 @@
 package dev.hinekora.mixin.client;
 
 import dev.hinekora.feature.mining.BlockSkips;
+import dev.hinekora.feature.mining.ChestAura;
+import dev.hinekora.feature.mining.HollowsFinder;
 import dev.hinekora.route.NativePath;
 import dev.hinekora.safety.Watchdog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.phys.Vec3;
@@ -143,6 +147,24 @@ public abstract class ClientPacketListenerMixin {
 	private void hinekora$onChunk(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
 		if (Minecraft.getInstance().isSameThread()) {
 			NativePath.onPacket(packet);
+			HollowsFinder.onChunk(packet);
+		}
+	}
+
+	/** Positioned sounds; the lair's dragon gives its place away with every wing flap, a chest lock with its click. */
+	@Inject(method = "handleSoundEvent", at = @At("HEAD"))
+	private void hinekora$onSound(ClientboundSoundPacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			HollowsFinder.onSound(packet);
+			ChestAura.onSound(packet);
+		}
+	}
+
+	/** Particles; a treasure chest's lock is marked by one. */
+	@Inject(method = "handleParticleEvent", at = @At("HEAD"))
+	private void hinekora$onParticle(ClientboundLevelParticlesPacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			ChestAura.onParticle(packet);
 		}
 	}
 
@@ -156,6 +178,7 @@ public abstract class ClientPacketListenerMixin {
 	private void hinekora$onBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
 		if (Minecraft.getInstance().isSameThread()) {
 			BlockSkips.serverUpdate(packet.getPos(), packet.getBlockState());
+			ChestAura.onBlockUpdate(packet.getPos(), packet.getBlockState());
 			NativePath.onPacket(packet);
 		}
 	}

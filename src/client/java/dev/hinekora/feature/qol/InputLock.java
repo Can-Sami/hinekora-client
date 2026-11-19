@@ -121,7 +121,7 @@ public class InputLock extends Feature {
 			boolean down = Keys.physicallyDown(mc.getWindow(), binds[i]);
 			// a screen between the keyboard and the game (chat, a chest) is typing,
 			// not steering, so only a fresh press with no screen up counts as a tap
-			if (down && !wasDown[i] && mc.screen == null) {
+			if (down && !wasDown[i] && mc.gui.screen() == null) {
 				tap(i < 2, binds[i]);
 			}
 			wasDown[i] = down;
@@ -130,7 +130,7 @@ public class InputLock extends Feature {
 		// what makes it a latch. With a screen up (inventory, chat) stay released,
 		// as vanilla's releaseAll wants — walking through a GUI is InventoryWalk's
 		// job — and pick the latch back up when the screen closes.
-		if (mc.screen == null) {
+		if (mc.gui.screen() == null) {
 			if (latchedFwd != null) {
 				keys.set(latchedFwd, true);
 			}

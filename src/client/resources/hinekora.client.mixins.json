@@ -5,8 +5,9 @@
 	"client": [
 		"client.ChatComponentMixin",
 		"client.ClientPacketListenerMixin",
-		"client.GuiMixin",
-		"client.MouseHandlerMixin"
+		"client.HudMixin",
+		"client.MouseHandlerMixin",
+		"client.MultiPlayerGameModeAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

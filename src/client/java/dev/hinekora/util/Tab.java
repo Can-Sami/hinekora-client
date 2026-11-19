@@ -2,8 +2,10 @@ package dev.hinekora.util;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.world.level.GameType;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -16,18 +18,41 @@ public final class Tab {
 	private Tab() {
 	}
 
+	/**
+	 * The order vanilla draws the list in. The connection keeps entries in a
+	 * hash set with no order at all, so without this sort "the line after the
+	 * header" is whichever entry happened to hash next — usually a blank one.
+	 * Mirrors PlayerTabOverlay.PLAYER_COMPARATOR, which is private.
+	 */
+	private static final Comparator<PlayerInfo> DISPLAY_ORDER = Comparator
+			.<PlayerInfo>comparingInt(info -> -info.getTabListOrder())
+			.thenComparingInt(info -> info.getGameMode() == GameType.SPECTATOR ? 1 : 0)
+			.thenComparing(info -> info.getTeam() == null ? "" : info.getTeam().getName())
+			.thenComparing(info -> info.getProfile().name(), String::compareToIgnoreCase);
+	/** Vanilla draws at most this many entries; the rest are never visible. */
+	private static final int MAX_VISIBLE = 80;
+
 	/** Every visible tab line, stripped of formatting, in display order. */
 	public static List<String> lines(Minecraft mc) {
-		List<String> lines = new ArrayList<>();
 		if (mc.getConnection() == null) {
-			return lines;
+			return List.of();
 		}
-		for (PlayerInfo info : mc.getConnection().getListedOnlinePlayers()) {
-			if (info.getTabListDisplayName() != null) {
-				lines.add(info.getTabListDisplayName().getString().trim());
+		return mc.getConnection().getListedOnlinePlayers().stream()
+				.sorted(DISPLAY_ORDER)
+				.limit(MAX_VISIBLE)
+				.filter(info -> info.getTabListDisplayName() != null)
+				.map(info -> info.getTabListDisplayName().getString().trim())
+				.toList();
+	}
+
+	/** What Hypixel prints after "Area:" in the tab list, or empty when there is no such line. */
+	public static String area(Minecraft mc) {
+		for (String line : lines(mc)) {
+			if (line.startsWith("Area: ")) {
+				return line.substring("Area: ".length()).trim();
 			}
 		}
-		return lines;
+		return "";
 	}
 
 	/**

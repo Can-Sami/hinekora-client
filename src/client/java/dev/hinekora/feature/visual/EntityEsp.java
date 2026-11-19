@@ -86,7 +86,7 @@ public class EntityEsp extends Feature {
 
 	@Override
 	public void tick(Minecraft mc) {
-		// no mc.screen guard: this draws nothing and touches nothing in the world,
+		// no mc.gui.screen() guard: this draws nothing and touches nothing in the world,
 		// and boxes vanishing the moment a container opens would be worse than useless
 		AABB area = mc.player.getBoundingBox().inflate(range.get());
 		shown.clear();

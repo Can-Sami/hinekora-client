@@ -4,6 +4,7 @@ import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.Setting;
+import dev.hinekora.mixin.client.MultiPlayerGameModeAccessor;
 import dev.hinekora.util.Keys;
 import dev.hinekora.util.Targets;
 import net.minecraft.client.KeyMapping;
@@ -16,6 +17,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -89,6 +91,15 @@ public class AutoMiner extends Feature {
 	 * break, the player shifts), so a skip is only ever a guess about right now.
 	 */
 	private static final long UNREACHABLE_TTL_MS = 30_000;
+	/** Fewest ticks between start packets of our own while vanilla shows no dig in progress. */
+	private static final int RESTART_TICKS = 10;
+	/**
+	 * How long a block left early stays skipped. The server's own break lands
+	 * within the "Early release" ticks plus a round trip and its update lifts the
+	 * skip; if the server refused the dig and sends the ore back, that lifts it
+	 * too, and if it sends nothing at all the miner comes back after this.
+	 */
+	private static final long EARLY_RELEASE_TTL_MS = 3_000;
 
 	private final Setting.Blocks blocks = blockSetting("Blocks",
 			"Which blocks to mine; empty adds whatever you look at first");
@@ -109,12 +120,29 @@ public class AutoMiner extends Feature {
 			"Right-click the block rather than mining it, for pickable crops and foliage", false);
 	private final Setting.Bool showTargets = boolSetting("Show targets",
 			"Draw the current and next block, and the turn between them", false);
+	/**
+	 * Skyblock breaks a block on its own clock and tells the client afterwards, a
+	 * round trip and whatever the server's lag adds later. So the block need not
+	 * be watched all the way down: once it is this close to done by that clock —
+	 * as {@link BreakTimes} has watched it, the client's own estimate being no
+	 * guide here — the miner turns to the next block and lets the server finish
+	 * this one. Zero waits for the server's word as before; too high leaves before
+	 * the server is done and the block comes back unbroken.
+	 */
+	private final Setting.Num earlyRelease = numSetting("Early release",
+			"Turn to the next block this many ticks before the server is expected to break this one; 0 waits for it",
+			0, 0, 20, 1, "ticks");
+	/** Every ore lags the server by its own amount, so a block can carry its own value over the shared one. */
+	private final Setting.PerBlock earlyReleaseByBlock = perBlockSetting("Early release per block",
+			"Blocks with their own early release; the rest follow Early release", blocks, earlyRelease);
 
 	private final Rotations rotations = new Rotations(() -> rotationSpeed.get());
 	private final StrafeWalker walker = new StrafeWalker();
 	/** Owns only the attack key, so a release can never clear the player's own click. */
 	private final Keys attackKey = new Keys();
 	private BlockPos target;
+	/** What the target was when picked, to notice it regenerating into something else. */
+	private Block targetBlock;
 	/** Ticks the crosshair may stay on the current target before we call it refused. */
 	private int diggingBudget = MIN_DIGGING_TICKS;
 	/** Ticks the current target has been held without the crosshair reaching it. */
@@ -128,6 +156,12 @@ public class AutoMiner extends Feature {
 	private boolean approaching;
 	/** Whether the filter has been checked for entries that can never break. */
 	private boolean filterReported;
+	/** Ticks since we last sent a start packet ourselves. */
+	private int sinceStart = RESTART_TICKS;
+	/** Blocks left before the server's word this session, so the HUD shows the setting doing something. */
+	private int leftEarly;
+	/** What the miner is on right now, for the HUD; written on the tick, read on the render thread. */
+	private volatile String status = "";
 
 	public AutoMiner() {
 		super("AutoMine", Category.MINING, "Digs every block on the filter list around you", GLFW.GLFW_KEY_I);
@@ -148,6 +182,11 @@ public class AutoMiner extends Feature {
 	/** The mining filter, so /hmine can edit it from what the crosshair is on. */
 	public Setting.Blocks blocks() {
 		return blocks;
+	}
+
+	/** Early release per block, so /hmine can tune the block under the crosshair. */
+	public Setting.PerBlock earlyReleaseByBlock() {
+		return earlyReleaseByBlock;
 	}
 
 	public boolean showTargets() {
@@ -180,10 +219,22 @@ public class AutoMiner extends Feature {
 	}
 
 	@Override
+	public String status() {
+		return status;
+	}
+
+	@Override
 	public void tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		if (mc.screen != null) {
+		if (mc.gui.screen() != null) {
 			idle(mc);
+			return;
+		}
+		if (otherDrivesView()) {
+			// a chest being lockpicked needs the crosshair; pick a block afresh when it is done
+			idle(mc);
+			target = null;
+			rotations.stop();
 			return;
 		}
 		if (blocks.get().isEmpty() && !seedFilterFromCrosshair(mc)) {
@@ -196,6 +247,7 @@ public class AutoMiner extends Feature {
 		}
 
 		BlockSkips.expire();
+		BreakTimes.tick();
 
 		if (target == null || !matches(mc, target)) {
 			// The block may have just regenerated into bedrock or collapsed with a
@@ -207,6 +259,19 @@ public class AutoMiner extends Feature {
 			if (target == null) {
 				return;
 			}
+		}
+		Block now = mc.level.getBlockState(target).getBlock();
+		if (now != targetBlock) {
+			// Regenerated into another ore under the crosshair — mithril into titanium.
+			// The client only sends a fresh start-digging packet when the POSITION
+			// changes, so it keeps "continuing" the old dig while the server, tracking
+			// the new block, waits for a start that never comes. Let go for one tick;
+			// the next hold starts over, the way moving the mouse off and back does.
+			idle(mc);
+			targetBlock = now;
+			diggingTicks = 0;
+			diggingBudget = diggingBudget(mc, target);
+			return;
 		}
 		if (++targetTicks > TARGET_TIMEOUT_TICKS) {
 			idle(mc);
@@ -259,6 +324,11 @@ public class AutoMiner extends Feature {
 				return;
 			}
 			BlockSkips.digging(target);
+			BreakTimes.digging(target, targetBlock);
+			report();
+			if (leaveEarly(mc)) {
+				return;
+			}
 			// Hold the attack key and let vanilla do the digging rather than calling
 			// continueDestroyBlock ourselves. Vanilla runs continueAttack every tick from
 			// the key state: with the key up it calls stopDestroyBlock (costing the first
@@ -266,6 +336,8 @@ public class AutoMiner extends Feature {
 			// would land a second time in the same tick and break blocks at twice the
 			// legal rate. Owning the key is the only way to get exactly one dig per tick.
 			attackKey.set(actionKey(mc), true);
+			ensureStarted(mc);
+			digWhenVanillaWont(mc);
 			return;
 		}
 		releaseAction(mc);
@@ -300,6 +372,8 @@ public class AutoMiner extends Feature {
 
 	@Override
 	protected void onToggle() {
+		status = "";
+		leftEarly = 0;
 		target = null;
 		targetTicks = 0;
 		diggingTicks = 0;
@@ -318,10 +392,93 @@ public class AutoMiner extends Feature {
 		}
 	}
 
+	/**
+	 * Vanilla only ever sends START_DESTROY_BLOCK from startDestroyBlock, and a
+	 * held key on the block it was already digging goes through sameDestroyTarget
+	 * instead — which compares position and item only, not whether a dig is still
+	 * in progress. So after any abort (ours on a regenerated block or a re-aim,
+	 * vanilla's own) the key accumulates client-side progress on that block for
+	 * ever while the server never hears a new start, and the block never breaks;
+	 * a real click, which does go through startDestroyBlock, is what "fixes" it.
+	 * Send the start ourselves whenever nothing is in progress. Blocks the client
+	 * would insta-mine are left to vanilla, which handles those in one step.
+	 */
+	private void ensureStarted(Minecraft mc) {
+		sinceStart++;
+		if (harvest.get() || mc.gameMode.isDestroying() || sinceStart < RESTART_TICKS) {
+			return;
+		}
+		if (!(mc.hitResult instanceof BlockHitResult hit) || !hit.getBlockPos().equals(target)) {
+			return;
+		}
+		if (mc.level.getBlockState(target).getDestroyProgress(mc.player, mc.level, target) >= 1) {
+			return;
+		}
+		mc.gameMode.startDestroyBlock(target, hit.getDirection());
+		sinceStart = 0;
+	}
+
+	/**
+	 * Vanilla's continueAttack digs on the held key only while the mouse is
+	 * grabbed, and grabMouse is a no-op while the window is unfocused — so a menu
+	 * closed while the player is tabbed out leaves the cursor free and the held
+	 * key ignored until they click back in. This is the exact complement of
+	 * vanilla's gate, so the block is still dug exactly once per tick.
+	 */
+	private void digWhenVanillaWont(Minecraft mc) {
+		if (harvest.get() || mc.mouseHandler.isMouseGrabbed() || mc.gui.screen() != null) {
+			return;
+		}
+		if (mc.hitResult instanceof BlockHitResult hit
+				&& mc.gameMode.continueDestroyBlock(hit.getBlockPos(), hit.getDirection())) {
+			mc.player.swing(InteractionHand.MAIN_HAND);
+		}
+	}
+
+	/**
+	 * Turn to the next block before the server's update confirms this one, if the
+	 * block's early release says so. "Expected" is the server's own break time as
+	 * {@link BreakTimes} has watched it; a block type not yet seen breaking is
+	 * waited out as before, so the first block of each kind teaches the rest. A
+	 * dig vanilla still thinks is in progress is pushed over its finish line on
+	 * the way out, so the finish packet goes out instead of the abort the
+	 * crosshair leaving would send — an abort is what cancels the server's dig.
+	 * The position is skipped meanwhile; see {@link #EARLY_RELEASE_TTL_MS}.
+	 */
+	private boolean leaveEarly(Minecraft mc) {
+		int early = (int) earlyReleaseByBlock.effective(targetBlock);
+		int expected = BreakTimes.estimate(targetBlock);
+		if (early == 0 || harvest.get() || expected == 0 || BreakTimes.elapsed(target) < expected - early) {
+			return false;
+		}
+		if (mc.gameMode.isDestroying() && mc.hitResult instanceof BlockHitResult hit) {
+			((MultiPlayerGameModeAccessor) mc.gameMode).hinekora$setDestroyProgress(1);
+			mc.gameMode.continueDestroyBlock(target, hit.getDirection());
+		}
+		BlockSkips.skip(target, EARLY_RELEASE_TTL_MS);
+		leftEarly++;
+		target = null;
+		rotations.stop();
+		return true;
+	}
+
+	/** "Mithril 12/24t · left early 3": where this block is on the server's clock, as far as we know it. */
+	private void report() {
+		int expected = BreakTimes.estimate(targetBlock);
+		status = targetBlock.getName().getString() + " " + BreakTimes.elapsed(target) + "/"
+				+ (expected == 0 ? "?" : String.valueOf(expected)) + "t"
+				+ (leftEarly == 0 ? "" : " · left early " + leftEarly);
+	}
+
 	/** Stop digging and let go of every key we hold, without forgetting the target. */
 	private void idle(Minecraft mc) {
-		releaseAction(mc);
-		mc.gameMode.stopDestroyBlock();
+		// Only abort a dig we started. This runs every tick there is nothing to do,
+		// and stopDestroyBlock aborts whatever is being dug — with the key never
+		// ours, that is the player's own block, cancelled tick after tick.
+		if (attackKey.holding()) {
+			releaseAction(mc);
+			mc.gameMode.stopDestroyBlock();
+		}
 		walker.release(mc.options);
 		BlockSkips.digging(null);
 	}
@@ -427,6 +584,7 @@ public class AutoMiner extends Feature {
 		approachTicks = 0;
 		approaching = false;
 		if (best != null) {
+			targetBlock = mc.level.getBlockState(best).getBlock();
 			diggingBudget = diggingBudget(mc, best);
 			rotations.start(MinerTargeting.aimPoint(mc, best));
 		} else {

@@ -7,6 +7,7 @@ public enum Category {
 	FORAGING("Foraging"),
 	FISHING("Fishing"),
 	COMBAT("Combat"),
+	DUNGEON("Dungeon"),
 	VISUAL("Visual"),
 	QOL("QoL");
 

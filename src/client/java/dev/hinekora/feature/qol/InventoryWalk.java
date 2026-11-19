@@ -41,7 +41,7 @@ public class InventoryWalk extends Feature {
 	@Override
 	public void tick(Minecraft mc) {
 		// chat and the hinekora menu are not container screens, so they fall through to idle
-		if (!(mc.screen instanceof AbstractContainerScreen<?> screen)
+		if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> screen)
 				|| screen.getFocused() instanceof EditBox) {
 			stop(mc);
 			return;
@@ -83,7 +83,7 @@ public class InventoryWalk extends Feature {
 		}
 		Options options = mc.options;
 		keys.release(options);
-		if (mc.screen != null) {
+		if (mc.gui.screen() != null) {
 			return; // some other screen has focus, where vanilla wants movement released
 		}
 

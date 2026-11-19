@@ -52,7 +52,7 @@ public class AutoClicker extends Feature {
 	public void tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		// vanilla refuses to click while eating or drawing a bow; don't outdo it
-		if (mc.screen != null || player.isHandsBusy() || !nextClick.ready()) {
+		if (mc.gui.screen() != null || player.isHandsBusy() || !nextClick.ready()) {
 			return;
 		}
 		if (!(rightClick.get() ? use(mc, player) : attack(mc, player))) {

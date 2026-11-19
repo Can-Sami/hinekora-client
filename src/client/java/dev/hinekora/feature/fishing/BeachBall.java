@@ -167,7 +167,7 @@ public class BeachBall extends Feature {
 
 	@Override
 	public void tick(Minecraft mc) {
-		if (mc.screen != null) {
+		if (mc.gui.screen() != null) {
 			keys.release(mc.options);
 			return;
 		}

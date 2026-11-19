@@ -7,11 +7,18 @@ version = project.mod_version
 group = project.maven_group
 
 repositories {
-	// Add repositories to retrieve artifacts from in here.
-	// You should only use this when depending on other mods because
-	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
-	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
-	// for more information about repositories.
+	// Skyblocker, for AutoTerminal to read its terminal solvers
+	exclusiveContent {
+		forRepository {
+			maven {
+				name = "Modrinth"
+				url = "https://api.modrinth.com/maven"
+			}
+		}
+		filter {
+			includeGroup "maven.modrinth"
+		}
+	}
 }
 
 loom {
@@ -39,6 +46,15 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Skyblocker's terminal solvers are what AutoTerminal clicks for. Compile-only:
+	// the pack ships Skyblocker, and the feature checks for it before touching it.
+	compileOnly "maven.modrinth:skyblocker-liap:${project.skyblocker_version}"
+
+	// Skytils' current waypoint export (V2) is brotli-compressed; the JDK has gzip, not brotli.
+	// Bundled into the jar so the pack needs nothing extra.
+	include implementation("org.brotli:dec:${project.brotli_version}")
+
 }
 
 processResources {
@@ -50,18 +66,32 @@ processResources {
 	}
 }
 
-// Copy the built jar into the Modrinth "SkyBlock Enhanced" instance so playing
-// the pack always picks up the last build. Wired as a finalizer rather than
+// Copy the built jar into every Modrinth "SkyBlock Enhanced*" instance so playing
+// any of them always picks up the last build. Wired as a finalizer rather than
 // something to remember: a build that is not installed is a change you think
 // you are testing and are not.
-def profileMods = file("${System.getProperty('user.home')}/Library/Application Support/ModrinthApp/profiles/SkyBlock Enhanced/mods")
+def profiles = file("${System.getProperty('user.home')}/Library/Application Support/ModrinthApp/profiles")
+def packMods = {
+	// on a machine without the pack this is simply an empty deploy target
+	(profiles.listFiles() ?: new File[0])
+			.findAll { it.name.startsWith('SkyBlock Enhanced') }
+			.collect { new File(it, 'mods') }
+			// only profiles on the same Minecraft version, told apart by their fabric-api jar
+			.findAll { it.list()?.any { it.startsWith('fabric-api-') && it.endsWith("+${project.minecraft_version}.jar") } }
+}
 
-tasks.register('deploy', Copy) {
+tasks.register('deploy') {
 	dependsOn build
-	from layout.buildDirectory.file("libs/hinekora-${project.mod_version}.jar")
-	into profileMods
-	// on a machine without the pack this is simply not the deploy target
-	onlyIf { profileMods.isDirectory() }
+	def jar = layout.buildDirectory.file("libs/hinekora-${project.mod_version}.jar")
+	doLast {
+		packMods().each { mods ->
+			copy {
+				from jar
+				into mods
+			}
+			println "deployed -> ${mods.parentFile.name}"
+		}
+	}
 }
 
 tasks.named('build') { finalizedBy 'deploy' }

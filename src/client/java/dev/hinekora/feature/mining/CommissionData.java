@@ -1,5 +1,7 @@
 package dev.hinekora.feature.mining;
 
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
@@ -39,6 +41,17 @@ public final class CommissionData {
 			new Vec3(-133, 173, -51),
 			new Vec3(-38, 199, -132),
 			new Vec3(58, 197, -9));
+
+	/**
+	 * What mithril and titanium look like in the Dwarven Mines, per SkyHanni's
+	 * OreBlock table. Both always: titanium only shows up inside regenerating
+	 * mithril, so a titanium commission is dug by mining the mithril around it.
+	 */
+	public static final List<Block> ORES = List.of(
+			Blocks.WOOL.gray(), Blocks.DYED_TERRACOTTA.cyan(),
+			Blocks.PRISMARINE, Blocks.PRISMARINE_BRICKS, Blocks.DARK_PRISMARINE,
+			Blocks.WOOL.lightBlue(),
+			Blocks.POLISHED_DIORITE);
 
 	/** Names of the drops worth selling rather than carrying. */
 	public static final List<String> TRASH = List.of(

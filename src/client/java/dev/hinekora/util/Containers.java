@@ -23,7 +23,7 @@ public final class Containers {
 
 	/** The open container screen, or null if the player isn't in one. */
 	public static AbstractContainerScreen<?> open(Minecraft mc) {
-		return mc.screen instanceof AbstractContainerScreen<?> screen ? screen : null;
+		return mc.gui.screen() instanceof AbstractContainerScreen<?> screen ? screen : null;
 	}
 
 	/** The open container's title, or an empty string. */

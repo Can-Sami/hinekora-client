@@ -2,16 +2,22 @@ package dev.hinekora.feature;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 
 /**
  * One tunable value a feature exposes in the menu. Settings serialize
@@ -84,6 +90,14 @@ public abstract class Setting<T> {
 			return BuiltInRegistries.BLOCK.getKey(block).toString();
 		}
 
+		/** The block with this registry id, or null for one that no longer exists. */
+		public static Block byId(String id) {
+			Identifier key = Identifier.tryParse(id);
+			// getValue returns the default (air) for anything unknown, which we drop
+			Block block = key == null ? null : BuiltInRegistries.BLOCK.getValue(key);
+			return block == null || block == net.minecraft.world.level.block.Blocks.AIR ? null : block;
+		}
+
 		@Override
 		public JsonElement toJson() {
 			JsonArray array = new JsonArray();
@@ -101,10 +115,8 @@ public abstract class Setting<T> {
 				if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
 					continue;
 				}
-				Identifier id = Identifier.tryParse(element.getAsString());
-				// getValue returns the default (air) for anything unknown, which we drop
-				Block block = id == null ? null : BuiltInRegistries.BLOCK.getValue(id);
-				if (block != null && block != net.minecraft.world.level.block.Blocks.AIR) {
+				Block block = byId(element.getAsString());
+				if (block != null) {
 					blocks.add(block);
 				}
 			}
@@ -237,13 +249,22 @@ public abstract class Setting<T> {
 		/** Snaps to the step grid and clamps, so no caller can set a wild value. */
 		@Override
 		public void set(Double newValue) {
-			super.set(Mth.clamp(Math.round(newValue / step) * step, min, max));
+			super.set(snap(newValue));
+		}
+
+		/** {@code value} on the step grid and inside the range. */
+		public double snap(double value) {
+			return Mth.clamp(Math.round(value / step) * step, min, max);
 		}
 
 		/** Value with its unit, e.g. "8 blocks" or "0.5 s". */
 		public String display() {
-			double v = get();
-			String number = step >= 1 ? String.valueOf((long) v) : String.format(Locale.ROOT, "%.1f", v);
+			return display(get());
+		}
+
+		/** Any value of this setting's kind with its unit, for a per-block copy of it. */
+		public String display(double value) {
+			String number = step >= 1 ? String.valueOf((long) value) : String.format(Locale.ROOT, "%.1f", value);
 			return unit.isEmpty() ? number : number + " " + unit;
 		}
 
@@ -257,6 +278,139 @@ public abstract class Setting<T> {
 			if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isNumber()) {
 				set(json.getAsDouble()); // set() clamps, so a bad file can't smuggle wild values
 			}
+		}
+	}
+
+	/**
+	 * A {@link Num} per block, for the blocks that need their own value over the
+	 * shared one the rest follow. The rows are the blocks of a {@link Blocks}
+	 * filter — a block nobody mines has no use for its own value — and the range,
+	 * step and unit are the shared setting's. Stored as registry id to value; an
+	 * unknown id is dropped on load, the way the filter drops it.
+	 */
+	public static final class PerBlock extends Setting<Map<Block, Double>> {
+		public final Blocks source;
+		public final Num fallback;
+
+		public PerBlock(String name, String description, Blocks source, Num fallback) {
+			super(name, description, new LinkedHashMap<>());
+			this.source = source;
+			this.fallback = fallback;
+		}
+
+		/** This block's own value, or null while it follows {@link #fallback}. */
+		public Double own(Block block) {
+			return get().get(block);
+		}
+
+		/** The value in force for this block: its own, else the shared one. */
+		public double effective(Block block) {
+			Double own = get().get(block);
+			return own == null ? fallback.get() : own;
+		}
+
+		public void put(Block block, double value) {
+			get().put(block, fallback.snap(value));
+		}
+
+		public void clear(Block block) {
+			get().remove(block);
+		}
+
+		@Override
+		public JsonElement toJson() {
+			JsonObject object = new JsonObject();
+			get().forEach((block, value) -> object.addProperty(Blocks.idOf(block), value));
+			return object;
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
+			if (!json.isJsonObject()) {
+				return;
+			}
+			Map<Block, Double> values = new LinkedHashMap<>();
+			for (Map.Entry<String, JsonElement> entry : json.getAsJsonObject().entrySet()) {
+				Block block = Blocks.byId(entry.getKey());
+				JsonElement value = entry.getValue();
+				if (block != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
+					values.put(block, fallback.snap(value.getAsDouble()));
+				}
+			}
+			set(values);
+		}
+	}
+
+	/**
+	 * One of a list of named things the feature owns and may add to or rename
+	 * at any time — a {@link Choice} whose options are not known when the
+	 * setting is declared. Stored by name; a name that no longer exists is the
+	 * feature's to fall back from, since only it knows what is there now.
+	 */
+	public static final class Pick extends Setting<String> {
+		/** One item: its name, a short right-aligned detail, and the line shown while hovered. */
+		public record Item(String name, String detail, String description) {
+		}
+
+		private final Supplier<List<Item>> items;
+		private final BiPredicate<String, String> rename;
+
+		/** {@code rename} takes (old, new) and answers whether it happened; null means names are fixed. */
+		public Pick(String name, String description, Supplier<List<Item>> items, BiPredicate<String, String> rename) {
+			super(name, description, "");
+			this.items = items;
+			this.rename = rename;
+		}
+
+		public List<Item> items() {
+			return items.get();
+		}
+
+		public boolean renamable() {
+			return rename != null;
+		}
+
+		public boolean rename(String from, String to) {
+			String trimmed = to.trim();
+			if (rename == null || trimmed.isEmpty() || trimmed.equals(from) || !rename.test(from, trimmed)) {
+				return false;
+			}
+			if (get().equals(from)) {
+				set(trimmed);
+			}
+			return true;
+		}
+
+		@Override
+		public JsonElement toJson() {
+			return new JsonPrimitive(get());
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
+			if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
+				set(json.getAsString());
+			}
+		}
+	}
+
+	/** A button: something the feature does once when clicked, with nothing to store. */
+	public static final class Action extends Setting<Runnable> {
+		public Action(String name, String description, Runnable run) {
+			super(name, description, run);
+		}
+
+		public void run() {
+			get().run();
+		}
+
+		@Override
+		public JsonElement toJson() {
+			return JsonNull.INSTANCE;
+		}
+
+		@Override
+		public void fromJson(JsonElement json) {
 		}
 	}
 }

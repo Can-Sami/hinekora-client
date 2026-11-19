@@ -60,6 +60,7 @@ public final class BlockSkips {
 		armed = on;
 		until.clear();
 		digging = null;
+		BreakTimes.clear();
 	}
 
 	public static void digging(BlockPos pos) {
@@ -96,6 +97,7 @@ public final class BlockSkips {
 		if (!armed || mc.level == null) {
 			return;
 		}
+		BreakTimes.serverChanged(pos, state);
 		if (state.getDestroySpeed(mc.level, pos) < 0) {
 			skip(pos, UNBREAKABLE_MS); // regenerating ore, or a block nobody may break
 		} else if (state.isAir() && pos.equals(digging)) {

@@ -108,7 +108,7 @@ final class SuperpairsBoard {
 	/** True if the slot is a button that can still be clicked to reveal something. */
 	private static boolean faceDown(AbstractContainerMenu menu, int slot) {
 		ItemStack stack = Containers.itemAt(menu, slot);
-		return stack.is(Items.CYAN_STAINED_GLASS)
+		return stack.is(Items.STAINED_GLASS.cyan())
 				|| stack.getHoverName().getString().equals(SECOND_CLICK);
 	}
 
@@ -119,7 +119,7 @@ final class SuperpairsBoard {
 	 */
 	private static String rewardAt(AbstractContainerMenu menu, int slot) {
 		ItemStack stack = Containers.itemAt(menu, slot);
-		if (stack.isEmpty() || faceDown(menu, slot) || stack.is(Items.BLACK_STAINED_GLASS_PANE)) {
+		if (stack.isEmpty() || faceDown(menu, slot) || stack.is(Items.STAINED_GLASS_PANE.black())) {
 			return null;
 		}
 		return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "|" + stack.getHoverName().getString();

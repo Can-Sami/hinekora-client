@@ -176,7 +176,7 @@ public class AutoFarmer extends Feature {
 	public void tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		Options options = mc.options;
-		if (mc.screen != null) {
+		if (mc.gui.screen() != null) {
 			idle(options);
 			// re-armed every tick the GUI is up, so it becomes a resume grace once it closes
 			gate.schedule(SETTLE_MIN_MS, SETTLE_MAX_MS);
