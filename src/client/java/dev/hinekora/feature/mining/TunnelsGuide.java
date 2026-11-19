@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
 
 /**
  * Where to mine next in the Glacite Tunnels, worked out from the commissions
- * in the tab list and drawn as a path through the tunnels to the spot. The
+ * in the tab list (or from the one kind picked under "Show") and drawn as a path through the tunnels to the spot. The
  * nearest spot of an unfinished commission is the target; reaching it marks
  * it visited and the next nearest spot of the same commission takes over, and
  * a commission that completes drops out of the picture at once, so the vein
@@ -54,17 +54,25 @@ public class TunnelsGuide extends Feature {
 			Map.entry('8', 0xFF8A8A8A), Map.entry('a', 0xFF55FF55), Map.entry('b', 0xFF55FFFF),
 			Map.entry('c', 0xFFFF5555), Map.entry('d', 0xFFFF55FF), Map.entry('e', 0xFFFFFF55));
 
+	/** The "Show" option that follows the commissions; every other option is one kind of spot. */
+	static final String COMMISSIONS = "Commissions";
+
+	private final TunnelsGraph graph = TunnelsGraph.load();
+	/** Commission kind ("ONYX GEMSTONE", "TUNGSTEN") → the spots in the tunnels for it. */
+	private final Map<String, List<Node>> spots = graph.nodes().stream()
+			.filter(node -> node.isSpot() && !node.kind().startsWith("FAIRY SOUL") && !node.kind().equals("CAMPFIRE"))
+			.collect(Collectors.groupingBy(Node::kind));
+	private final Node campfire = graph.nodes().stream()
+			.filter(node -> node.kind().equals("CAMPFIRE")).findFirst().orElseThrow();
+
+	private final Setting.Choice show = choiceSetting("Show",
+			"What to route to: whatever your commissions need, or one thing whatever they say", showOptions(spots));
 	private final Setting.Num arrive = numSetting("Arrive distance",
 			"How close to a spot counts as reached; the next spot is suggested from there", 2, 1, 8, 1, "blocks");
 	private final Setting.Bool pathLine = boolSetting("Path",
 			"Draw the way through the tunnels, not just the spot", true);
 	private final Setting.Bool campfireWhenDone = boolSetting("Campfire when done",
 			"Point at the campfire once a commission is finished and nothing is left to mine", true);
-
-	private final TunnelsGraph graph = TunnelsGraph.load();
-	/** Commission kind ("ONYX GEMSTONE", "TUNGSTEN") → the spots in the tunnels for it. */
-	private final Map<String, List<Node>> spots;
-	private final Node campfire;
 
 	private Node target;
 	/** Spots reached this visit, by node id, with when; replaced, never edited. */
@@ -80,10 +88,6 @@ public class TunnelsGuide extends Feature {
 	public TunnelsGuide() {
 		super("TunnelsGuide", Category.MINING,
 				"Routes you to the Glacite Tunnels spot your commissions need next", GLFW.GLFW_KEY_UNKNOWN);
-		spots = graph.nodes().stream()
-				.filter(node -> node.isSpot() && !node.kind().startsWith("FAIRY SOUL") && !node.kind().equals("CAMPFIRE"))
-				.collect(Collectors.groupingBy(Node::kind));
-		campfire = graph.nodes().stream().filter(node -> node.kind().equals("CAMPFIRE")).findFirst().orElseThrow();
 		// see EntityEsp: gizmos may only be emitted inside the level renderer's collector
 		LevelRenderEvents.BEFORE_GIZMOS.register(context -> draw(Minecraft.getInstance()));
 	}
@@ -111,12 +115,12 @@ public class TunnelsGuide extends Feature {
 			path = List.of();
 			return;
 		}
-		List<Tab.Commission> commissions = Tab.commissions(mc);
-		Set<String> nowWanted = commissions.stream()
-				.filter(c -> !c.done()).map(c -> kindOf(c.name())).filter(spots::containsKey)
-				.collect(Collectors.toCollection(LinkedHashSet::new));
+		// with one thing picked the commissions are not read at all, finished ones included
+		List<Tab.Commission> commissions = show.is(COMMISSIONS) ? Tab.commissions(mc) : List.of();
+		Set<String> nowWanted = wanted(show.get(),
+				commissions.stream().filter(c -> !c.done()).map(Tab.Commission::name).toList(), spots.keySet());
 		if (!nowWanted.equals(wanted)) {
-			// a commission came or went: what was visited for the old ones no longer matters
+			// what is wanted changed: what was visited for the old kinds no longer matters
 			wanted = Set.copyOf(nowWanted);
 			visited = visited.entrySet().stream()
 					.filter(e -> wanted.contains(graph.node(e.getKey()).kind()))
@@ -171,6 +175,31 @@ public class TunnelsGuide extends Feature {
 	/** "Onyx Gemstone Collector" → "ONYX GEMSTONE", the graph's own naming for the spot. */
 	static String kindOf(String commission) {
 		return commission.toUpperCase(Locale.ROOT).replaceFirst(" (COLLECTOR|MINER)$", "").trim();
+	}
+
+	/**
+	 * The kinds of spot to route to. "Commissions" follows the unfinished
+	 * commissions that have spots in the tunnels; any other option is that one
+	 * kind, whatever the commissions say.
+	 */
+	static Set<String> wanted(String show, List<String> unfinishedCommissions, Set<String> kinds) {
+		if (!show.equals(COMMISSIONS)) {
+			String kind = show.toUpperCase(Locale.ROOT);
+			return kinds.contains(kind) ? Set.of(kind) : Set.of();
+		}
+		return unfinishedCommissions.stream().map(TunnelsGuide::kindOf).filter(kinds::contains)
+				.collect(Collectors.toCollection(LinkedHashSet::new));
+	}
+
+	/** "Commissions" first, then every kind of spot, the ones with most spots first. */
+	private static List<Setting.Choice.Option> showOptions(Map<String, List<Node>> spots) {
+		List<Setting.Choice.Option> options = new ArrayList<>();
+		options.add(new Setting.Choice.Option(COMMISSIONS, "The spots your unfinished commissions need"));
+		spots.values().stream()
+				.sorted(Comparator.comparingInt((List<Node> of) -> -of.size()).thenComparing(of -> of.getFirst().kind()))
+				.forEach(of -> options.add(new Setting.Choice.Option(of.getFirst().cleanName(),
+						"Only " + of.getFirst().cleanName() + " spots (" + of.size() + "), commissions ignored")));
+		return options;
 	}
 
 	/** Whether the current target is still something a commission needs. */
