@@ -13,6 +13,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Small corner panel listing every hinekora feature that is currently running,
@@ -28,18 +29,22 @@ public class StatusHud extends Feature {
 	private static final int PAD = 4;
 	private static final int MARGIN = 4;
 	private static final String TITLE = "HINEKORA";
+	/** One SkyBlock day is one Minecraft day; Hypixel starts every server's clock at zero. */
+	private static final double TICKS_PER_DAY = 24000;
 
 	/** The enabled instance, or null. Written on toggle, read on the render thread. */
 	private static volatile StatusHud active;
 	private static boolean registered;
 
+	private final Setting.Bool showDay = boolSetting("Show server day",
+			"Add how many SkyBlock days this server has been up; a fresh one starts at day 0", true);
 	private final Setting.Bool showFps = boolSetting("Show FPS",
 			"Add the current framerate as the last line", true);
 	private final Setting.Num corner = numSetting("Corner",
 			"0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right", 0, 0, 3, 1, "");
 
 	public StatusHud() {
-		super("StatusHUD", Category.VISUAL, "Lists the features you have running, plus FPS", GLFW.GLFW_KEY_UNKNOWN);
+		super("StatusHUD", Category.VISUAL, "Lists the features you have running, plus server day and FPS", GLFW.GLFW_KEY_UNKNOWN);
 	}
 
 	/**
@@ -83,7 +88,7 @@ public class StatusHud extends Feature {
 		Minecraft mc = Minecraft.getInstance();
 		// the HUD keeps rendering underneath an open screen, and F3/screenshot mode
 		// hides the GUI for a reason; a status panel should respect both
-		if (mc.level == null || mc.player == null || mc.screen != null || mc.options.hideGui) {
+		if (mc.level == null || mc.player == null || mc.gui.screen() != null || mc.gui.hud.isHidden()) {
 			return;
 		}
 
@@ -120,6 +125,11 @@ public class StatusHud extends Feature {
 		}
 		if (rows.size() == 1) {
 			rows.add(new Row("idle", MUTED));
+		}
+		if (showDay.get() && mc.level != null) {
+			// the overworld clock is what 1.8's worldTime became; day = time / 24000, as every
+			// server-age display since Skytils has read it
+			rows.add(new Row(String.format(Locale.ROOT, "day %.1f", mc.level.getOverworldClockTime() / TICKS_PER_DAY), MUTED));
 		}
 		if (showFps.get()) {
 			rows.add(new Row(mc.getFps() + " fps", MUTED));

@@ -13,5 +13,10 @@
 	"key.hinekora.beachball": "Toggle BeachBall",
 	"key.hinekora.routewalk": "Toggle RouteWalk",
 	"key.hinekora.failsafe": "Toggle Failsafe",
-	"key.hinekora.commissions": "Toggle Commissions"
+	"key.hinekora.commissions": "Toggle Commissions",
+	"key.hinekora.hollowsfinder": "Toggle HollowsFinder",
+	"key.hinekora.chestaura": "Toggle ChestAura",
+	"key.hinekora.waypoints": "Toggle Waypoints",
+	"key.hinekora.corpseesp": "Toggle Corpse ESP",
+	"key.hinekora.tunnelsguide": "Toggle Tunnels Guide"
 }

@@ -5,13 +5,18 @@ import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Rotations;
 import dev.hinekora.feature.combat.AttackCommand;
 import dev.hinekora.feature.combat.AutoAttack;
+import dev.hinekora.feature.dungeon.AutoTerminal;
 import dev.hinekora.feature.combat.AutoClicker;
 import dev.hinekora.feature.farming.AutoFarmer;
 import dev.hinekora.feature.fishing.AutoFisher;
 import dev.hinekora.feature.fishing.BeachBall;
 import dev.hinekora.feature.mining.AutoMiner;
+import dev.hinekora.feature.mining.ChestAura;
 import dev.hinekora.feature.mining.CommissionMacro;
+import dev.hinekora.feature.mining.CorpseEsp;
+import dev.hinekora.feature.mining.HollowsFinder;
 import dev.hinekora.feature.mining.MineCommand;
+import dev.hinekora.feature.mining.TunnelsGuide;
 import dev.hinekora.feature.qol.InputLock;
 import dev.hinekora.feature.qol.InventoryWalk;
 import dev.hinekora.feature.skills.AutoExperiments;
@@ -19,6 +24,8 @@ import dev.hinekora.feature.skills.AutoHarp;
 import dev.hinekora.feature.visual.EntityEsp;
 import dev.hinekora.feature.visual.EspCommand;
 import dev.hinekora.feature.visual.StatusHud;
+import dev.hinekora.feature.visual.WaypointCommand;
+import dev.hinekora.feature.visual.Waypoints;
 import dev.hinekora.gui.HinekoraScreen;
 import dev.hinekora.route.NativePath;
 import dev.hinekora.route.Route;
@@ -48,14 +55,20 @@ public class HinekoraClient implements ClientModInitializer {
 	/** Sorted by category so the menu's grouped sidebar can walk them in order. */
 	public static final List<Feature> FEATURES = Stream.of(
 					new AutoMiner(),
+					new ChestAura(),
 					new CommissionMacro(),
+					new CorpseEsp(),
+					new TunnelsGuide(),
+					new HollowsFinder(),
 					new AutoFarmer(),
 					new AutoFisher(),
 					new BeachBall(),
 					new AutoAttack(),
+					new AutoTerminal(),
 					new AutoClicker(),
 					new EntityEsp(),
 					new StatusHud(),
+					new Waypoints(),
 					new AutoHarp(),
 					new AutoExperiments(),
 					new InventoryWalk(),
@@ -102,6 +115,7 @@ public class HinekoraClient implements ClientModInitializer {
 		MineCommand.register();
 		AttackCommand.register();
 		EspCommand.register();
+		WaypointCommand.register();
 		Rotations.driveOnFrames(); // one per-frame callback steps every feature's rotation
 
 		// an armed feature must not carry over into the next world or server
@@ -125,8 +139,8 @@ public class HinekoraClient implements ClientModInitializer {
 			}
 
 			while (MENU_KEY.consumeClick()) {
-				if (mc.screen == null && mc.player != null) {
-					mc.setScreen(new HinekoraScreen(FEATURES));
+				if (mc.gui.screen() == null && mc.player != null) {
+					mc.gui.setScreen(new HinekoraScreen(FEATURES));
 				}
 			}
 			for (Feature feature : FEATURES) {

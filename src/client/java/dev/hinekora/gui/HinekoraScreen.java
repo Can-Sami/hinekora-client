@@ -27,6 +27,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.DoubleConsumer;
+import java.util.function.Predicate;
 
 /**
  * The settings menu: a feature list on the left, the selected feature's
@@ -61,6 +63,8 @@ public class HinekoraScreen extends Screen {
 	private static final int CHOICE_ROW_H = 14;
 	/** Tall enough for a 16px item icon plus a hairline of breathing room. */
 	private static final int BLOCK_ROW_H = 18;
+	/** A block's own slider: icon-high label line, then the track. */
+	private static final int PER_BLOCK_ROW_H = 30;
 	/** The registry holds ~1100 blocks; stopping the scan early keeps typing free. */
 	private static final int MAX_MATCHES = 60;
 	private static final int SEARCH_LIMIT = 32;
@@ -89,7 +93,7 @@ public class HinekoraScreen extends Screen {
 	private double detailScroll;
 	private int sidebarContentH;
 	private int detailContentH;
-	private Setting.Num dragging;
+	private Track dragging;
 	private int dragTrackX;
 	private int dragTrackW;
 
@@ -97,6 +101,8 @@ public class HinekoraScreen extends Screen {
 	private Setting.Blocks picking;
 	/** Non-null while the mob-name picker owns input; never set at the same time as {@link #picking}. */
 	private Setting.Names pickingNames;
+	/** Non-null while a one-line text prompt owns input; the search buffer holds what is typed. */
+	private Prompt prompting;
 	private Rect pickerCard = new Rect(0, 0, 0, 0);
 	private String search = "";
 	private double pickerScroll;
@@ -123,11 +129,19 @@ public class HinekoraScreen extends Screen {
 	}
 
 	/** One clickable region: either a plain click action or a slider track. */
-	private record Hit(Rect rect, String hint, Runnable onClick, Setting.Num slider, int trackX, int trackW) {
+	private record Hit(Rect rect, String hint, Runnable onClick, Track slider, int trackX, int trackW) {
+	}
+
+	/** A slider's range and where a dragged value goes; {@code owner} keys the active-knob look. */
+	private record Track(Object owner, double min, double max, DoubleConsumer set) {
 	}
 
 	/** Identity-safe animation key: the same owner can animate several things. */
 	private record Key(Object owner, String kind) {
+	}
+
+	/** A text prompt: what it asks, and what gets the answer on Enter — false keeps the prompt open to fix it. */
+	private record Prompt(String title, Predicate<String> submit) {
 	}
 
 	// ---- layout ----
@@ -214,9 +228,13 @@ public class HinekoraScreen extends Screen {
 		g.disableScissor();
 
 		g.fill(x + SIDEBAR_W, body.y, x + SIDEBAR_W + 1, body.y + body.h, faded(STROKE));
-		if (picking != null || pickingNames != null) {
+		if (pickerOpen()) {
 			hits.clear(); // the overlay owns every click; nothing behind it may be reached
-			drawPicker(g, mouseX, mouseY);
+			if (prompting != null) {
+				drawPrompt(g);
+			} else {
+				drawPicker(g, mouseX, mouseY);
+			}
 		}
 		drawFooter(g, mouseX, mouseY, x, y, w, h);
 		pose.popMatrix();
@@ -307,6 +325,9 @@ public class HinekoraScreen extends Screen {
 				case Setting.Blocks blocks -> drawBlockRow(g, blocks, x, y, rowW, mouseX, mouseY);
 				case Setting.Names names -> drawNameRow(g, names, x, y, rowW, mouseX, mouseY);
 				case Setting.Choice choice -> drawChoiceRow(g, choice, x, y, rowW, mouseX, mouseY);
+				case Setting.Pick pick -> drawPickRow(g, pick, x, y, rowW, mouseX, mouseY);
+				case Setting.Action action -> drawActionRow(g, action, x, y, rowW, mouseX, mouseY);
+				case Setting.PerBlock perBlock -> drawPerBlockRow(g, perBlock, x, y, rowW, mouseX, mouseY);
 				default -> BOOL_ROW_H; // unknown setting kinds take space but draw nothing
 			};
 		}
@@ -327,24 +348,76 @@ public class HinekoraScreen extends Screen {
 	private int drawNumRow(GuiGraphicsExtractor g, Setting.Num setting, int x, int y, int rowW,
 			int mouseX, int mouseY) {
 		Rect row = new Rect(x, y, rowW, NUM_ROW_H - 4);
-		boolean active = dragging == setting;
+		boolean active = dragging != null && dragging.owner() == setting;
 		float hover = approach(setting, hovering(row, mouseX, mouseY) || active ? 1 : 0, 0.05f);
 		g.text(font, setting.name, x, y + 1, faded(lerpColor(MUTED, INK, hover)), false);
 		String value = setting.display();
 		g.text(font, value, x + rowW - font.width(value), y + 1, faded(INK), false);
-
-		int trackY = y + 15;
-		float t = (float) ((setting.get() - setting.min) / (setting.max - setting.min));
-		int fillW = Math.round(t * rowW);
-		g.fill(x, trackY, x + rowW, trackY + 2, faded(TRACK));
-		g.fill(x, trackY, x + fillW, trackY + 2, faded(ACCENT));
-		int knobX = x + Mth.clamp(fillW - 1, 0, rowW - 3);
-		g.fill(knobX, trackY - 3, knobX + 3, trackY + 5, faded(lerpColor(INK, ACCENT, active ? 1 : 0)));
+		drawTrack(g, x, y + 15, rowW, (float) ((setting.get() - setting.min) / (setting.max - setting.min)), active);
 
 		// only the track band drags; a click on the label or value must not move the value
 		hits.add(new Hit(row, setting.description, null, null, 0, 0));
-		hits.add(new Hit(new Rect(x, y + 11, rowW, 12), setting.description, null, setting, x, rowW));
+		hits.add(new Hit(new Rect(x, y + 11, rowW, 12), setting.description, null,
+				new Track(setting, setting.min, setting.max, v -> setting.set(v)), x, rowW));
 		return NUM_ROW_H;
+	}
+
+	/** A slider track filled to {@code t} of its width, with the knob lit while dragged. */
+	private void drawTrack(GuiGraphicsExtractor g, int x, int trackY, int w, float t, boolean active) {
+		int fillW = Math.round(t * w);
+		g.fill(x, trackY, x + w, trackY + 2, faded(TRACK));
+		g.fill(x, trackY, x + fillW, trackY + 2, faded(ACCENT));
+		int knobX = x + Mth.clamp(fillW - 1, 0, w - 3);
+		g.fill(knobX, trackY - 3, knobX + 3, trackY + 5, faded(lerpColor(INK, ACCENT, active ? 1 : 0)));
+	}
+
+	/**
+	 * One slider per block on the source filter, each sitting on the shared
+	 * value until dragged: a dragged row is the block's own value, and the ×
+	 * beside it hands the block back to the shared one. The rows follow the
+	 * filter rather than a list of their own, since a block you do not mine has
+	 * no use for its own value.
+	 */
+	private int drawPerBlockRow(GuiGraphicsExtractor g, Setting.PerBlock setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		int top = y;
+		Setting.Num shared = setting.fallback;
+		g.text(font, setting.name, x, y + 1, faded(MUTED), false);
+		hits.add(new Hit(new Rect(x, y, rowW, 11), setting.description, null, null, 0, 0));
+		y += 13;
+		if (setting.source.get().isEmpty()) {
+			g.text(font, "Nothing on " + setting.source.name, x + 4, y + 2, faded(FAINT), false);
+			return y + 13 + 6 - top;
+		}
+		for (Block block : setting.source.get()) {
+			Key key = new Key(setting, Setting.Blocks.idOf(block));
+			Double own = setting.own(block);
+			boolean active = dragging != null && key.equals(dragging.owner());
+			Rect label = new Rect(x, y, rowW, 16);
+			float hover = approach(key, hovering(new Rect(x, y, rowW, PER_BLOCK_ROW_H - 4), mouseX, mouseY)
+					|| active ? 1 : 0, 0.05f);
+			String name = drawBlockLabel(g, block, label, 72, lerpColor(MUTED, INK, hover));
+			String value = shared.display(setting.effective(block));
+			g.text(font, value, x + rowW - font.width(value) - (own == null ? 0 : 10), y + 4,
+					faded(own == null ? FAINT : INK), false);
+			String hint = own == null
+					? name + " follows " + shared.name + "; drag to give it its own"
+					: name + " has its own " + shared.name.toLowerCase(Locale.ROOT) + "; × goes back to the shared one";
+			hits.add(new Hit(label, hint, null, null, 0, 0));
+			if (own != null) {
+				Rect reset = new Rect(x + rowW - 8, y + 2, 8, 12);
+				float resetHover = approach(new Key(setting, key.kind() + ":reset"),
+						hovering(reset, mouseX, mouseY) ? 1 : 0, 0.05f);
+				g.text(font, "×", reset.x, y + 4, faded(lerpColor(FAINT, ACCENT, resetHover)), false);
+				hits.add(new Hit(reset, "Back to " + shared.name + " for " + name, () -> setting.clear(block), null, 0, 0));
+			}
+			drawTrack(g, x, y + 20, rowW, (float) ((setting.effective(block) - shared.min) / (shared.max - shared.min)),
+					active);
+			hits.add(new Hit(new Rect(x, y + 16, rowW, 12), hint, null,
+					new Track(key, shared.min, shared.max, v -> setting.put(block, v)), x, rowW));
+			y += PER_BLOCK_ROW_H;
+		}
+		return y + 2 - top;
 	}
 
 	/**
@@ -511,6 +584,64 @@ public class HinekoraScreen extends Screen {
 		return y - top;
 	}
 
+	/**
+	 * A choice whose options the feature makes up as it goes: each on its own
+	 * line with the picked one marked, a detail on the right, and — when the
+	 * feature allows it — an edit link that prompts for a new name.
+	 */
+	private int drawPickRow(GuiGraphicsExtractor g, Setting.Pick setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		int top = y;
+		List<Setting.Pick.Item> items = setting.items();
+		g.text(font, setting.name, x, y + 1, faded(MUTED), false);
+		String current = clip(setting.get(), rowW / 2);
+		g.text(font, current, x + rowW - font.width(current), y + 1, faded(INK), false);
+		hits.add(new Hit(new Rect(x, y, rowW, 11), setting.description, null, null, 0, 0));
+		y += 13;
+
+		if (items.isEmpty()) {
+			g.text(font, "Nothing to pick yet", x + 4, y + 2, faded(FAINT), false);
+			y += 13;
+		}
+		int editW = setting.renamable() ? font.width("edit") + 6 : 0;
+		for (Setting.Pick.Item item : items) {
+			boolean chosen = setting.get().equals(item.name());
+			Rect row = new Rect(x, y, rowW, CHOICE_ROW_H - 2);
+			float hover = approach(new Key(setting, item.name()), hovering(row, mouseX, mouseY) ? 1 : 0, 0.05f);
+			g.fill(row.x, row.y, row.x + row.w, row.y + row.h, faded(chosen ? RAISED : lerpColor(PANEL, HOVER, hover)));
+			g.fill(row.x, row.y, row.x + 2, row.y + row.h, faded(chosen ? ACCENT : TRACK));
+			int textY = row.y + (row.h - font.lineHeight) / 2 + 1;
+			int detailW = font.width(item.detail());
+			g.text(font, item.detail(), row.x + row.w - editW - detailW - 4, textY, faded(FAINT), false);
+			g.text(font, clip(item.name(), rowW - 8 - detailW - editW - 8), row.x + 8, textY,
+					faded(chosen ? INK : lerpColor(MUTED, INK, hover)), false);
+			hits.add(new Hit(row, item.description(), () -> setting.set(item.name()), null, 0, 0));
+			if (setting.renamable()) {
+				Rect edit = new Rect(row.x + row.w - editW, row.y, editW, row.h);
+				float editHover = approach(new Key(setting, item.name() + ":edit"),
+						hovering(edit, mouseX, mouseY) ? 1 : 0, 0.05f);
+				g.text(font, "edit", edit.x + 3, textY, faded(lerpColor(FAINT, ACCENT, editHover)), false);
+				hits.add(new Hit(edit, "Rename " + item.name(), () -> openPrompt("Rename " + item.name(),
+						item.name(), name -> setting.rename(item.name(), name)), null, 0, 0));
+			}
+			y += CHOICE_ROW_H;
+		}
+		y += 4;
+		return y - top;
+	}
+
+	/** A button: the same shape as the pickers' add row, but it does something instead of opening one. */
+	private int drawActionRow(GuiGraphicsExtractor g, Setting.Action setting, int x, int y, int rowW,
+			int mouseX, int mouseY) {
+		Rect button = new Rect(x, y, rowW, 13);
+		float hover = approach(setting, hovering(button, mouseX, mouseY) ? 1 : 0, 0.05f);
+		g.fill(button.x, button.y, button.x + button.w, button.y + button.h, faded(lerpColor(RAISED, HOVER, hover)));
+		g.text(font, setting.name, button.x + 6, button.y + (button.h - font.lineHeight) / 2 + 1,
+				faded(lerpColor(MUTED, INK, hover)), false);
+		hits.add(new Hit(button, setting.description, setting::run, null, 0, 0));
+		return button.h + 6;
+	}
+
 	/** Icon (when the block has an item form) plus name; returns the plain name for hints. */
 	private String drawBlockLabel(GuiGraphicsExtractor g, Block block, Rect row, int rightPad, int color) {
 		String name = block.getName().getString();
@@ -529,6 +660,7 @@ public class HinekoraScreen extends Screen {
 	private void openNamePicker(Setting.Names setting) {
 		pickingNames = setting;
 		picking = null;
+		prompting = null;
 		search = "";
 		matchesFor = null;
 		mobMatchesFor = null;
@@ -536,9 +668,18 @@ public class HinekoraScreen extends Screen {
 		hits.clear();
 	}
 
+	private void openPrompt(String title, String initial, Predicate<String> submit) {
+		prompting = new Prompt(title, submit);
+		picking = null;
+		pickingNames = null;
+		search = initial;
+		hits.clear();
+	}
+
 	private void openPicker(Setting.Blocks setting) {
 		picking = setting;
 		pickingNames = null;
+		prompting = null;
 		search = "";
 		matchesFor = null;
 		mobMatchesFor = null;
@@ -559,14 +700,15 @@ public class HinekoraScreen extends Screen {
 		anim.keySet().removeIf(key -> key instanceof Key k && k.kind().startsWith("pick:"));
 	}
 
-	/** True while either picker owns the screen; every input path must ask this. */
+	/** True while a picker or the prompt owns the screen; every input path must ask this. */
 	private boolean pickerOpen() {
-		return picking != null || pickingNames != null;
+		return picking != null || pickingNames != null || prompting != null;
 	}
 
 	private void closePicker() {
 		picking = null;
 		pickingNames = null;
+		prompting = null;
 		// the overlay's rows are gone as of now; a click already queued this frame must
 		// not be matched against them once the panel behind is back in charge
 		hits.clear();
@@ -605,6 +747,26 @@ public class HinekoraScreen extends Screen {
 		matches = List.copyOf(found);
 		matchesFor = search;
 		return matches;
+	}
+
+	/** One line of text over the scrim; Enter hands it to the prompt, Esc or a click outside drops it. */
+	private void drawPrompt(GuiGraphicsExtractor g) {
+		g.fill(body.x, body.y, body.x + body.w, body.y + body.h, faded(SCRIM));
+		Rect card = new Rect(body.x + 36, body.y + body.h / 2 - 22, body.w - 72, 44);
+		pickerCard = card;
+		g.fill(card.x, card.y, card.x + card.w, card.y + card.h, faded(PANEL));
+		g.outline(card.x, card.y, card.w, card.h, faded(STROKE));
+		g.text(font, clip(prompting.title(), card.w - 12), card.x + 6, card.y + 6, faded(MUTED), false);
+		hits.add(new Hit(card, "Enter saves — Esc or a click outside cancels", null, null, 0, 0));
+
+		Rect field = new Rect(card.x + 5, card.y + 19, card.w - 10, 13);
+		g.fill(field.x, field.y, field.x + field.w, field.y + field.h, faded(RAISED));
+		String shown = clip(search, field.w - 12);
+		g.text(font, shown, field.x + 4, field.y + 3, faded(INK), false);
+		if (System.currentTimeMillis() % 1000 < 500) {
+			int caretX = field.x + 5 + font.width(shown);
+			g.fill(caretX, field.y + 3, caretX + 1, field.y + 3 + font.lineHeight, faded(ACCENT));
+		}
 	}
 
 	private void drawPicker(GuiGraphicsExtractor g, int mouseX, int mouseY) {
@@ -764,7 +926,7 @@ public class HinekoraScreen extends Screen {
 
 	private void dragTo(double mouseX) {
 		float t = Mth.clamp((float) (mouseX - dragTrackX) / dragTrackW, 0, 1);
-		dragging.set(dragging.min + t * (dragging.max - dragging.min));
+		dragging.set().accept(dragging.min() + t * (dragging.max() - dragging.min()));
 	}
 
 	@Override
@@ -791,6 +953,11 @@ public class HinekoraScreen extends Screen {
 			// swallow everything while typing, or the menu key would close the screen mid-search
 			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
 				closePicker();
+			} else if (prompting != null
+					&& (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER)) {
+				if (prompting.submit().test(search)) {
+					closePicker(); // a refused answer (blank, a name already taken) stays up to be fixed
+				}
 			} else if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !search.isEmpty()) {
 				search = search.substring(0, search.offsetByCodePoints(search.length(), -1));
 				searchChanged();

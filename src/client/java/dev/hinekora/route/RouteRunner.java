@@ -48,7 +48,7 @@ public class RouteRunner extends Feature {
 
 	@Override
 	public void tick(Minecraft mc) {
-		if (mc.screen != null) {
+		if (mc.gui.screen() != null) {
 			walker.stop(mc);
 			return;
 		}

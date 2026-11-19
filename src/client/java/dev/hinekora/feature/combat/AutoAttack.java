@@ -83,7 +83,7 @@ public class AutoAttack extends Feature {
 		LocalPlayer player = mc.player;
 		// vanilla won't swing while eating or drawing a bow, and a menu means the
 		// player is busy elsewhere; either way stop steering their camera
-		if (mc.screen != null || player.isHandsBusy()) {
+		if (mc.gui.screen() != null || player.isHandsBusy()) {
 			clearTarget();
 			return;
 		}

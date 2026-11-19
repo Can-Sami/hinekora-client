@@ -59,7 +59,7 @@ public class AutoFisher extends Feature {
 	@Override
 	public void tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		if (mc.screen != null || !player.getMainHandItem().is(Items.FISHING_ROD)) {
+		if (mc.gui.screen() != null || !player.getMainHandItem().is(Items.FISHING_ROD)) {
 			return;
 		}
 		long now = System.currentTimeMillis();

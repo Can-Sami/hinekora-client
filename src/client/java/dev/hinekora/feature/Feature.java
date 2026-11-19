@@ -80,9 +80,32 @@ public abstract class Feature {
 		return setting;
 	}
 
+	/** See {@link Setting.Pick}: {@code items} is read every frame, {@code rename} may be null. */
+	protected Setting.Pick pickSetting(String name, String description,
+			java.util.function.Supplier<List<Setting.Pick.Item>> items,
+			java.util.function.BiPredicate<String, String> rename) {
+		Setting.Pick setting = new Setting.Pick(name, description, items, rename);
+		settings.add(setting);
+		return setting;
+	}
+
+	protected Setting.Action actionSetting(String name, String description, Runnable run) {
+		Setting.Action setting = new Setting.Action(name, description, run);
+		settings.add(setting);
+		return setting;
+	}
+
 	protected Setting.Num numSetting(String name, String description, double defaultValue,
 			double min, double max, double step, String unit) {
 		Setting.Num setting = new Setting.Num(name, description, defaultValue, min, max, step, unit);
+		settings.add(setting);
+		return setting;
+	}
+
+	/** A per-block copy of {@code fallback} for the blocks on {@code source}; declare it after both. */
+	protected Setting.PerBlock perBlockSetting(String name, String description, Setting.Blocks source,
+			Setting.Num fallback) {
+		Setting.PerBlock setting = new Setting.PerBlock(name, description, source, fallback);
 		settings.add(setting);
 		return setting;
 	}

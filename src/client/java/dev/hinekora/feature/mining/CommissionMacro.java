@@ -25,6 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Runs the Dwarven Mines commission loop: read what the emissary is asking for
@@ -53,22 +54,30 @@ public class CommissionMacro extends Feature {
 	private static final long RECHECK_MAX_MS = 2_500;
 	private static final long CLICK_MIN_MS = 260;
 	private static final long CLICK_MAX_MS = 520;
+	/** How long the emissary's menu may take to arrive after the click. */
+	private static final long MENU_WAIT_MIN_MS = 1500;
+	private static final long MENU_WAIT_MAX_MS = 2500;
+	/** Re-search the way there this often while walking a searched leg. */
+	private static final long REPLAN_MIN_MS = 800;
+	private static final long REPLAN_MAX_MS = 1200;
 	/** The emissary's menu, and the lore the server puts on a finished commission. */
 	private static final String CLAIM_TITLE = "Commissions";
 	private static final String CLAIM_MARKER = "COMPLETED";
-	/** The reward row; the rest of the menu is decoration and must not be clicked. */
-	private static final int FIRST_REWARD_SLOT = 9;
-	private static final int LAST_REWARD_SLOT = 16;
 
 	private final Setting.Num rotationSpeed = numSetting("Rotation speed",
 			"How fast the camera turns while travelling", 260, 120, 540, 20, "°/s");
 	private final Setting.Bool claimRewards = boolSetting("Claim rewards",
-			"Walk back to an emissary when every commission is done", true);
+			"Walk back to an emissary as soon as a commission is done", true);
 
 	private final RouteWalker walker = new RouteWalker(() -> rotationSpeed.get());
 	private final Rotations rotations = new Rotations(() -> rotationSpeed.get());
 	private final Timing claimDelay = new Timing();
 	private final Timing recheck = new Timing();
+	private final Timing replan = new Timing();
+	/** Whether the current leg came from a search, and so can be searched again. */
+	private boolean searching;
+	/** Whether the emissary's menu has shown up since the click. */
+	private boolean menuSeen;
 	private Phase phase = Phase.CHOOSING;
 	private CommissionData.Job job;
 	private Vec3 destination;
@@ -88,7 +97,7 @@ public class CommissionMacro extends Feature {
 
 	@Override
 	public void tick(Minecraft mc) {
-		if (mc.screen != null && phase != Phase.TAKING) {
+		if (mc.gui.screen() != null && phase != Phase.TAKING) {
 			return; // a menu is open and it is not ours; the player is doing something
 		}
 		switch (phase) {
@@ -111,6 +120,9 @@ public class CommissionMacro extends Feature {
 		job = null;
 		destination = null;
 		recheck.clear();
+		replan.clear();
+		searching = false;
+		menuSeen = false;
 	}
 
 	/** Pick the nearest unfinished commission the table knows how to run. */
@@ -125,9 +137,14 @@ public class CommissionMacro extends Feature {
 			say(mc, "no commissions in the tab list — enable them in /tab");
 			return;
 		}
-		if (commissions.stream().allMatch(Tab.Commission::done)) {
-			phase = claimRewards.get() ? Phase.CLAIMING : Phase.CHOOSING;
+		// a finished commission is claimed before the next one is started: the slot
+		// stays blocked until it is handed in, and the reward is the point
+		if (claimRewards.get() && commissions.stream().anyMatch(Tab.Commission::done)) {
+			phase = Phase.CLAIMING;
 			return;
+		}
+		if (commissions.stream().allMatch(Tab.Commission::done)) {
+			return; // all done and claiming is off: nothing left for us to do
 		}
 
 		for (Tab.Commission commission : commissions) {
@@ -149,7 +166,7 @@ public class CommissionMacro extends Feature {
 	private void travel(Minecraft mc) {
 		if (System.currentTimeMillis() - travelStartedAt > TRAVEL_TIMEOUT_MS) {
 			walker.stop(mc);
-			say(mc, "could not reach the spot — record a route for it with /hroute");
+			say(mc, "could not reach the spot — record a route for it: /hroute add " + routeName());
 			phase = Phase.CHOOSING;
 			return;
 		}
@@ -159,8 +176,11 @@ public class CommissionMacro extends Feature {
 			phase = Phase.WORKING;
 			return;
 		}
-		if (walker.finished()) {
-			// the leg ran out short of the destination; search again from where we are
+		// Search again from where we are: when the leg ran out short, and on a
+		// searched leg every second or so anyway, so a player who drifted off the
+		// line gets a fresh path forward instead of a walk back to the old one. Not
+		// mid-recovery — a re-plan would reset the stuck ladder before it gets anywhere.
+		if (walker.finished() || (searching && replan.ready() && !walker.recovering())) {
 			walkTo(mc, destination);
 		}
 		walker.tick(mc);
@@ -209,7 +229,8 @@ public class CommissionMacro extends Feature {
 		}
 		mc.gameMode.interact(mc.player, hit.getEntity(), hit, InteractionHand.MAIN_HAND);
 		mc.player.swing(InteractionHand.MAIN_HAND);
-		claimDelay.schedule(CLICK_MIN_MS, CLICK_MAX_MS);
+		claimDelay.schedule(MENU_WAIT_MIN_MS, MENU_WAIT_MAX_MS);
+		menuSeen = false;
 		phase = Phase.TAKING;
 	}
 
@@ -220,16 +241,25 @@ public class CommissionMacro extends Feature {
 	 */
 	private void take(Minecraft mc) {
 		AbstractContainerScreen<?> screen = Containers.open(mc);
-		if (screen == null) {
-			// the menu closed: either everything was claimed or the player shut it
-			phase = Phase.CHOOSING;
+		if (screen == null || !Containers.title(mc).contains(CLAIM_TITLE)) {
+			// The menu is a server round trip away, so no menu on the tick after the
+			// click is the normal case, not a closed one. Done here only once a menu we
+			// saw is gone — everything claimed, or the player shut it — or none came.
+			if (menuSeen || claimDelay.ready()) {
+				phase = Phase.CHOOSING;
+			}
 			return;
 		}
-		if (!Containers.title(mc).contains(CLAIM_TITLE) || !claimDelay.ready()) {
+		if (!menuSeen) {
+			menuSeen = true;
+			claimDelay.schedule(CLICK_MIN_MS, CLICK_MAX_MS); // a human reads it first
+			return;
+		}
+		if (!claimDelay.ready()) {
 			return;
 		}
 		AbstractContainerMenu menu = screen.getMenu();
-		for (int slot = FIRST_REWARD_SLOT; slot <= LAST_REWARD_SLOT; slot++) {
+		for (int slot = 0; slot < menu.slots.size(); slot++) {
 			if (!Containers.isContainerSlot(mc, menu, slot) || !completed(menu, slot)) {
 				continue;
 			}
@@ -256,6 +286,7 @@ public class CommissionMacro extends Feature {
 		phase = Phase.TRAVELING;
 		Route recorded = Route.find(routeName());
 		if (recorded != null && recorded.size() > 0) {
+			searching = false;
 			walker.start(recorded); // a hand-recorded leg always beats a search
 		} else {
 			walkTo(mc, destination);
@@ -275,12 +306,19 @@ public class CommissionMacro extends Feature {
 		}
 		leg.add(point); // the search stops at the nearest standable block; finish the gap
 		walker.start(leg);
+		searching = true;
+		replan.schedule(REPLAN_MIN_MS, REPLAN_MAX_MS);
 	}
 
-	/** A route the user recorded for this leg overrides the table's coordinate. */
+	/**
+	 * A route the user recorded for this leg overrides the table's coordinate.
+	 * Only letters, digits and underscores survive, because that is what
+	 * /hroute's word argument accepts — a name it cannot take is one nobody can
+	 * record.
+	 */
 	private String routeName() {
-		return job == null ? "commission$emissary"
-				: "commission$" + job.names().getFirst().toLowerCase().replace(' ', '_');
+		return job == null ? "commission_emissary"
+				: "commission_" + job.names().getFirst().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
 	}
 
 	private boolean arrived(Minecraft mc) {
@@ -303,10 +341,12 @@ public class CommissionMacro extends Feature {
 			toggle(mc);
 			return;
 		}
+		// point it at what this commission counts, without discarding what the user
+		// already had on the list; a filter left over from foraging digs nothing here
 		if (worker instanceof AutoAttack attack) {
-			// point it at the mobs this commission counts, without discarding what the
-			// user already had on the list
 			attack.targetNames().get().addAll(Presets.mobs(CommissionData.presetFor(job)));
+		} else if (worker instanceof AutoMiner miner) {
+			miner.blocks().get().addAll(CommissionData.ORES);
 		}
 		if (!worker.enabled()) {
 			worker.toggle(mc);

@@ -1,6 +1,7 @@
 package dev.hinekora.mixin.client;
 
 import dev.hinekora.feature.fishing.BeachBall;
+import dev.hinekora.feature.mining.ChestAura;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessageSource;
 import net.minecraft.client.multiplayer.chat.GuiMessageTag;
@@ -12,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Hands every line that reaches the chat box to {@link BeachBall}. The private
+ * Hands every line that reaches the chat box to the features that read chat. The private
  * addMessage is the one funnel all sources go through, so this sees what the
  * player sees, after whatever chat mods have done to it.
  */
@@ -23,5 +24,6 @@ public abstract class ChatComponentMixin {
 	private void hinekora$onMessage(Component message, MessageSignature signature, GuiMessageSource source,
 			GuiMessageTag tag, CallbackInfo ci) {
 		BeachBall.onChat(message);
+		ChestAura.onChat(message);
 	}
 }
