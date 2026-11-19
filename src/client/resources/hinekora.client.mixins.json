@@ -7,7 +7,14 @@
 		"client.ClientPacketListenerMixin",
 		"client.HudMixin",
 		"client.MouseHandlerMixin",
-		"client.MultiPlayerGameModeAccessor"
+		"client.MultiPlayerGameModeAccessor",
+		"client.RecorderChatMixin",
+		"client.RecorderGameModeAccessor",
+		"client.RecorderGameModeMixin",
+		"client.RecorderHudMixin",
+		"client.RecorderKeyboardMixin",
+		"client.RecorderMouseMixin",
+		"client.RecorderPacketMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -27,6 +27,7 @@ import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.feature.visual.WaypointCommand;
 import dev.hinekora.feature.visual.Waypoints;
 import dev.hinekora.gui.HinekoraScreen;
+import dev.hinekora.recorder.Recorder;
 import dev.hinekora.route.NativePath;
 import dev.hinekora.route.Route;
 import dev.hinekora.route.RouteCommand;
@@ -73,6 +74,7 @@ public class HinekoraClient implements ClientModInitializer {
 					new AutoExperiments(),
 					new InventoryWalk(),
 					new InputLock(),
+					new Recorder(),
 					new RouteRunner(),
 					new Failsafe())
 			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))
@@ -109,6 +111,7 @@ public class HinekoraClient implements ClientModInitializer {
 		FEATURES.forEach(f -> KeyMappingHelper.registerKeyMapping(f.keybind()));
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
+		Recorder.register(); // same for the REC dot, plus finishing the files on exit
 		NativePath.init();
 		Route.load();
 		RouteCommand.register();
