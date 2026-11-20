@@ -1,0 +1,47 @@
+# Agent: the trained policy playing
+
+The **Agent** feature (QoL in the menu) hands the keyboard and mouse to a
+policy trained in [hinekora-agent](https://github.com/Can-Sami/hinekora-agent).
+The policy runs outside the game, in `hka serve`, on the same machine.
+
+Only for a world you own. On a public server this is a bot and against the
+rules there.
+
+## Using it
+
+1. In hinekora-agent: `uv run hka serve --run ~/hinekora-data/runs/<run> --kind tungsten`.
+   It prints `waiting on 127.0.0.1:25599`.
+2. In a world, switch **Agent** on (menu, or bind "Toggle Agent").
+3. Switch it off the same way. It also stops by itself on a world change, when
+   the policy stops answering, and when the recorder stops.
+
+For the first second it presses nothing while the chunks reach the policy.
+Opening any screen (chat, inventory) releases every key until it is closed.
+
+## What happens each tick
+
+1. Switching on starts a new recording, so its first lines carry the loaded
+   chunks and every change-only value, and the policy needs nothing from before.
+2. At the end of a tick the recorder writes its line; the same line goes down
+   the socket (`RecorderHooks.tap`).
+3. The reply, one line, is applied at once, before the next tick reads input:
+
+   ```
+   {"keys": ["fwd", "attack"], "slot": 0, "yaw": -1.8, "pitch": 0.4, "goal": [12, 118, -40]}
+   ```
+
+   `keys` are the `km` names and are held until a reply leaves them out; `yaw`
+   and `pitch` are degrees added to the view; `slot` may be missing (leave it).
+
+That is the alignment the policy was trained on: the state after tick *i*, the
+input of tick *i+1*. A reply that takes over 100 ms, or is not an action, stops
+the agent rather than letting ticks and replies slip apart.
+
+Ticks played by the agent are recorded with `auto: ["Agent"]`, so training
+skips them and a later correction round can find them.
+
+## Limits
+
+- The view turns once a tick, so it looks stepped next to a hand on a mouse.
+- The socket is loopback only: tick lines hold chat and other players' names.
+- What it mines is chosen by `hka serve --kind`, not in the menu.

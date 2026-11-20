@@ -257,7 +257,9 @@ final class Session {
 			record.add("ev", drained);
 			events = new ArrayList<>();
 		}
-		writer.write(record.toString());
+		String line = record.toString();
+		writer.write(line);
+		RecorderHooks.line(line);
 		tick++;
 		segmentTicks++;
 		if (tick % FLUSH_EVERY == 0) {
