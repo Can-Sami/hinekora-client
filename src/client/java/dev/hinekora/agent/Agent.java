@@ -2,9 +2,12 @@ package dev.hinekora.agent;
 
 import dev.hinekora.feature.Category;
 import dev.hinekora.feature.Feature;
+import dev.hinekora.feature.Setting;
 import dev.hinekora.recorder.Recorder;
 import dev.hinekora.recorder.RecorderHooks;
 import dev.hinekora.util.Keys;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -17,6 +20,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -35,7 +39,16 @@ public class Agent extends Feature {
 	/** Two ticks. The policy answers in a millisecond or two; past this the game would stutter on it. */
 	private static final int REPLY_MILLIS = 100;
 
+	private static Agent instance;
+
+	private final Setting.Choice mine = choiceSetting("Mine", "What the policy is told to go and mine", List.of(
+			new Setting.Choice.Option("Tungsten", "Infested cobblestone and clay"),
+			new Setting.Choice.Option("Gemstone", "Any stained glass block or pane"),
+			new Setting.Choice.Option("Umber", "Terracotta and smooth red sandstone"),
+			new Setting.Choice.Option("Glacite", "Packed ice")));
+
 	private final Keys keys = new Keys();
+	private final Turn turn = new Turn();
 	private PolicyLink link;
 	/** Why the agent has to stop, noticed inside the recorder's tick and acted on in ours. */
 	private String failure;
@@ -44,6 +57,37 @@ public class Agent extends Feature {
 
 	public Agent() {
 		super("Agent", Category.QOL, "Lets the trained policy play; start `hka serve` first", GLFW.GLFW_KEY_UNKNOWN);
+		instance = this;
+	}
+
+	/**
+	 * The two moments a spread turn needs: every frame, and the start of a tick.
+	 * Must run once while mods initialize.
+	 */
+	public static void register() {
+		LevelRenderEvents.END_EXTRACTION.register(context -> {
+			if (instance != null && instance.enabled()) {
+				instance.look(instance.turn.take(System.nanoTime()));
+			}
+		});
+		ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+			if (instance != null && instance.enabled()) {
+				instance.look(instance.turn.rest());
+			}
+		});
+	}
+
+	/** Turns the view like the mouse does: both the rotation and the one the frame lerps from. */
+	private void look(double[] step) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player == null || (step[0] == 0 && step[1] == 0)) {
+			return;
+		}
+		float pitch = (float) Mth.clamp(player.getXRot() + step[1], -90, 90);
+		player.setYRot((float) (player.getYRot() + step[0]));
+		player.yRotO += (float) step[0];
+		player.xRotO += pitch - player.getXRot();
+		player.setXRot(pitch);
 	}
 
 	@Override
@@ -85,7 +129,8 @@ public class Agent extends Feature {
 		status = "";
 		try {
 			link = PolicyLink.connect(PORT, CONNECT_MILLIS, REPLY_MILLIS);
-			link.send(String.format(Locale.ROOT, "{\"hello\":1,\"entityRadius\":%.1f}", Recorder.entityRange()));
+			link.send(String.format(Locale.ROOT, "{\"hello\":1,\"entityRadius\":%.1f,\"kinds\":[\"%s\"]}",
+					Recorder.entityRange(), mine.get().toLowerCase(Locale.ROOT)));
 		} catch (IOException e) {
 			failure = "no policy on port " + PORT + " (run `hka serve`): " + e.getMessage();
 			return;
@@ -99,6 +144,7 @@ public class Agent extends Feature {
 
 	private void stop(Minecraft mc) {
 		RecorderHooks.tap(null);
+		turn.start(0, 0, 0);
 		keys.release(mc.options);
 		if (link != null) {
 			link.close();
@@ -131,10 +177,8 @@ public class Agent extends Feature {
 		if (action.slot() >= 0 && action.slot() != player.getInventory().getSelectedSlot()) {
 			player.getInventory().setSelectedSlot(action.slot());
 		}
-		if (action.yaw() != 0 || action.pitch() != 0) {
-			player.setYRot((float) (player.getYRot() + action.yaw()));
-			player.setXRot((float) Mth.clamp(player.getXRot() + action.pitch(), -90, 90));
-		}
+		look(turn.rest()); // nothing of the last turn may be left when the next one starts
+		turn.start(action.yaw(), action.pitch(), System.nanoTime());
 	}
 
 	/** The recorder's "km" names, which are what the policy was trained to output. */
