@@ -9,10 +9,12 @@ rules there.
 
 ## Using it
 
-1. In hinekora-agent: `uv run hka serve --run ~/hinekora-data/runs/<run> --kind tungsten`.
+1. In hinekora-agent: `uv run hka serve --run ~/hinekora-data/runs/<run>`.
    It prints `waiting on 127.0.0.1:25599`.
-2. In a world, switch **Agent** on (menu, or bind "Toggle Agent").
-3. Switch it off the same way. It also stops by itself on a world change, when
+2. In the menu pick what to mine under Agent → **Mine** (Tungsten, Gemstone,
+   Umber, Glacite). It is sent when the agent is switched on.
+3. In a world, switch **Agent** on (menu, or bind "Toggle Agent").
+4. Switch it off the same way. It also stops by itself on a world change, when
    the policy stops answering, and when the recorder stops.
 
 For the first second it presses nothing while the chunks reach the policy.
@@ -27,11 +29,17 @@ Opening any screen (chat, inventory) releases every key until it is closed.
 3. The reply, one line, is applied at once, before the next tick reads input:
 
    ```
-   {"keys": ["fwd", "attack"], "slot": 0, "yaw": -1.8, "pitch": 0.4, "goal": [12, 118, -40]}
+   {"keys": ["fwd", "attack"], "slot": 0, "yaw": -1.8, "pitch": 0.4, "goal": [2, 12.5, 118.5, -39.5]}
    ```
 
    `keys` are the `km` names and are held until a reply leaves them out; `yaw`
-   and `pitch` are degrees added to the view; `slot` may be missing (leave it).
+   and `pitch` are the degrees to turn during the next tick; `slot` may be
+   missing (leave it). `goal` is only shown: the command (1 go, 2 break) and
+   where.
+
+The turn is spread over the frames until the next tick (`Turn`), a share each
+frame, and whatever is left is turned as that tick starts. So the screen turns
+smoothly and the tick still sees the whole turn, as it does with a mouse.
 
 That is the alignment the policy was trained on: the state after tick *i*, the
 input of tick *i+1*. A reply that takes over 100 ms, or is not an action, stops
@@ -42,6 +50,6 @@ skips them and a later correction round can find them.
 
 ## Limits
 
-- The view turns once a tick, so it looks stepped next to a hand on a mouse.
 - The socket is loopback only: tick lines hold chat and other players' names.
-- What it mines is chosen by `hka serve --kind`, not in the menu.
+- The server still sees one rotation a tick, as from any client; spreading the
+  turn changes what is on screen, nothing else.

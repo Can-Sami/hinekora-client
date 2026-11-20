@@ -114,6 +114,7 @@ public class HinekoraClient implements ClientModInitializer {
 		KeyMappingHelper.registerKeyMapping(MENU_KEY);
 		StatusHud.register(); // the HUD layer must be registered once, at init
 		Recorder.register(); // same for the REC dot, plus finishing the files on exit
+		Agent.register(); // and for the agent's per-frame camera turn
 		NativePath.init();
 		Route.load();
 		RouteCommand.register();
