@@ -27,6 +27,7 @@ import dev.hinekora.feature.visual.StatusHud;
 import dev.hinekora.feature.visual.WaypointCommand;
 import dev.hinekora.feature.visual.Waypoints;
 import dev.hinekora.gui.HinekoraScreen;
+import dev.hinekora.agent.Agent;
 import dev.hinekora.recorder.Recorder;
 import dev.hinekora.route.NativePath;
 import dev.hinekora.route.Route;
@@ -75,6 +76,7 @@ public class HinekoraClient implements ClientModInitializer {
 					new InventoryWalk(),
 					new InputLock(),
 					new Recorder(),
+					new Agent(),
 					new RouteRunner(),
 					new Failsafe())
 			.sorted(Comparator.comparing(Feature::category).thenComparing(Feature::name))

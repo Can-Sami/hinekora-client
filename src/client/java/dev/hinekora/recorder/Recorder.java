@@ -41,6 +41,8 @@ public class Recorder extends Feature {
 	private static final long START_FREE_BYTES = 5L << 30;
 	private static final long STOP_FREE_BYTES = 2L << 30;
 	private static final int DISK_CHECK_EVERY = 20 * 60;
+	/** Entities this close are saved every tick. Fixed: sessions that differ in it do not train together well. */
+	private static final double ENTITY_RANGE = 24;
 	/** Unbound by default; a tap drops a numbered "mark" event to find the moment again. */
 	private static final KeyMapping MARK_KEY = new KeyMapping("key.hinekora.recorder_mark",
 			InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.MISC);
@@ -67,8 +69,6 @@ public class Recorder extends Feature {
 					new Setting.Choice.Option("720p", "1280x720, mostly for watching back")));
 	private final Setting.Num blockCube = numSetting("Block cube",
 			"Blocks around you saved once a second, this far each way; 0 saves none", 4, 0, 8, 1, "blocks");
-	private final Setting.Num entityRange = numSetting("Entity range",
-			"Entities this close saved every tick, the nearest 64; 0 saves none", 24, 0, 48, 2, "blocks");
 	private final Setting.Num segmentLength = numSetting("Segment length",
 			"Files roll over this often, so a crash costs at most one segment", 5, 1, 30, 1, "min");
 	private final Setting.Bool dot = boolSetting("REC dot",
@@ -198,6 +198,32 @@ public class Recorder extends Feature {
 		}
 	}
 
+	/**
+	 * A new recording from this tick on, switching the recorder on if it was off.
+	 * Its first ticks carry the loaded chunks and every change-only value again,
+	 * so whoever reads from here needs nothing from before. False if it could not start.
+	 */
+	public static boolean restart(Minecraft mc) {
+		if (instance == null) {
+			return false;
+		}
+		instance.byAuto = true;
+		try {
+			if (instance.enabled()) {
+				instance.start(mc);
+			} else {
+				instance.toggle(mc);
+			}
+		} finally {
+			instance.byAuto = false;
+		}
+		return RecorderHooks.recording();
+	}
+
+	public static double entityRange() {
+		return ENTITY_RANGE;
+	}
+
 	private void start(Minecraft mc) {
 		stop(mc); // never two at once
 		warnedVideo = false;
@@ -246,7 +272,7 @@ public class Recorder extends Feature {
 			default -> 360;
 		};
 		return new Session.Settings(video.get(), height, segmentLength.get().intValue(),
-				new GameSampler.Config(blockCube.get().intValue(), entityRange.get()));
+				new GameSampler.Config(blockCube.get().intValue(), ENTITY_RANGE));
 	}
 
 	/** Free space where {@code path} lives; unknown counts as plenty rather than blocking the recording. */

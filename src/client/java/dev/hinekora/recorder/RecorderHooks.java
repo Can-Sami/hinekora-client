@@ -20,6 +20,7 @@ import net.minecraft.world.phys.Vec3;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Where the mixins hand the recorder what they see. Each call is a no-op
@@ -33,6 +34,7 @@ public final class RecorderHooks {
 	private static final Duration EXIT_WAIT = Duration.ofSeconds(30);
 	/** When the player last touched the mouse or keyboard, recording or not; auto record idles on it. */
 	private static volatile long lastInputNanos = System.nanoTime();
+	private static volatile Consumer<String> tap;
 	/** Where the player stood when a position packet arrived; main thread only. */
 	private static Vec3 teleportFrom;
 
@@ -57,6 +59,31 @@ public final class RecorderHooks {
 
 	static Session session() {
 		return active;
+	}
+
+	public static boolean recording() {
+		return active != null;
+	}
+
+	/**
+	 * Hands every tick line to {@code listener} as it is written, on the main
+	 * thread, before the next tick's input is read; null to stop. One listener:
+	 * the Agent, which answers each line with the input for the next tick.
+	 */
+	public static void tap(Consumer<String> listener) {
+		tap = listener;
+	}
+
+	static void line(String text) {
+		Consumer<String> listener = tap;
+		if (listener != null) {
+			listener.accept(text);
+		}
+	}
+
+	/** Something other than the player's hands is playing; auto record must not call it idle. */
+	public static void keepAwake() {
+		lastInputNanos = System.nanoTime();
 	}
 
 	static long nanosSinceInput() {

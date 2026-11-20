@@ -26,7 +26,9 @@ item, what was mined and when you paused are all read from the stream later,
 see [Finding what you recorded](#finding-what-you-recorded).
 
 Settings: auto record, idle stop, video on/off and size (360p default), block
-cube radius (4), entity range (24), segment length (5 min), REC dot.
+cube radius (4), segment length (5 min), REC dot. Entities are saved within
+24 blocks; that is fixed (`sampling.entityRadius` in older sessions says what
+they used).
 
 Keep the window size, FOV, GUI scale and resource pack the same across
 sessions. The model sees pixels, so every one of those changes what it sees.
