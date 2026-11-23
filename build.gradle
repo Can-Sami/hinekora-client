@@ -86,7 +86,10 @@ processResources {
 // any of them always picks up the last build. Wired as a finalizer rather than
 // something to remember: a build that is not installed is a change you think
 // you are testing and are not.
-def profiles = file("${System.getProperty('user.home')}/Library/Application Support/ModrinthApp/profiles")
+def appData = System.getProperty('os.name').toLowerCase().contains('win')
+		? System.getenv('APPDATA')
+		: "${System.getProperty('user.home')}/Library/Application Support"
+def profiles = file("${appData}/ModrinthApp/profiles")
 def packMods = {
 	// on a machine without the pack this is simply an empty deploy target
 	(profiles.listFiles() ?: new File[0])
