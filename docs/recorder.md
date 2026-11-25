@@ -151,7 +151,8 @@ for a plain item, or null for an empty slot.
 
 ### `ents`
 
-`{e: id, t: type, n: name, p: [x,y,z]}` to 0.01 blocks, nearest first, plus
+`{e: id, t: type, n: name, p: [x,y,z], bb: [width, height]}` to 0.01 blocks,
+nearest first (`bb` from 25 Nov 2026; sessions before it have none), plus
 when they apply: `r` `[head yaw, pitch]` in whole degrees (living entities),
 `hp` health (not armor stands), `eq` `{h: helmet, m: main hand}` as SkyBlock
 ids or minecraft ids, `iv` invisible, `pl` a real player (not an NPC).

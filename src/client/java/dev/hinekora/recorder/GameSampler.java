@@ -389,6 +389,9 @@ final class GameSampler {
 
 	/** What tells one entity of a type from another, and where it is facing. */
 	private static void describe(Entity entity, JsonObject json) {
+		// how wide and how tall: a baby zombie and a zombie share a type, and aiming at one's middle is not
+		// aiming at the other's
+		json.add("bb", nums(round(entity.getBbWidth(), 100), round(entity.getBbHeight(), 100)));
 		flag(json, "iv", entity.isInvisible());
 		flag(json, "pl", Mobs.isRealPlayer(entity));
 		if (!(entity instanceof LivingEntity living)) {
