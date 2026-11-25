@@ -11,8 +11,13 @@ rules there.
 
 1. In hinekora-agent: `uv run hka serve --run ~/hinekora-data/runs/<run>`.
    It prints `waiting on 127.0.0.1:25599`.
-2. In the menu pick what to mine under Agent → **Mine** (Tungsten, Gemstone,
-   Umber, Glacite). It is sent when the agent is switched on.
+2. In the menu say what to go for under Agent. **Mine**: Tungsten, Gemstone,
+   Umber, Glacite, or **Blocks** for whatever is picked under the Blocks
+   setting (logs, another ore), or Nothing. **Kill**: kinds of mob as the game
+   types them (zombie, wolf); a mob nearby comes before a block. **Tool slot**
+   and **Weapon slot**: where the tool and the weapon are on the hotbar, 0 to
+   have the first drill, pickaxe or axe, and the first sword, found. All of it
+   is sent when the agent is switched on.
 3. In a world, switch **Agent** on (menu, or bind "Toggle Agent").
 4. Switch it off the same way. It also stops by itself on a world change, when
    the policy stops answering, and when the recorder stops.
@@ -34,8 +39,19 @@ Opening any screen (chat, inventory) releases every key until it is closed.
 
    `keys` are the `km` names and are held until a reply leaves them out; `yaw`
    and `pitch` are the degrees to turn during the next tick; `slot` may be
-   missing (leave it). `goal` is only shown: the command (1 go, 2 break) and
-   where.
+   missing (leave it). `goal` is only shown: the command (1 go, 2 break,
+   3 teleport, 4 attack, 5 use an item) and where.
+
+The first line the mod sends says what to go for (`Hello`):
+
+```
+{"hello": 1, "entityRadius": 24.0, "kinds": ["minecraft:mangrove_log"], "mobs": ["zombie"], "tool": 0, "weapon": 2}
+```
+
+`kinds` are names `hka serve` knows (`gemstone`) or block ids, and may be
+empty; `mobs` are kinds of entity as the recorder's `t` names them; `tool` and
+`weapon` are hotbar slots counted from 0 and are left out when the setting is
+0. The policy is told the slot with each command, so it need not know the item.
 
 The turn is spread over the frames until the next tick (`Turn`), a share each
 frame, and whatever is left is turned as that tick starts. So the screen turns

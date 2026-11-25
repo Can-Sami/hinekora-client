@@ -41,11 +41,23 @@ public class Agent extends Feature {
 
 	private static Agent instance;
 
+	private static final String BLOCKS = "Blocks";
+	private static final String NOTHING = "Nothing";
+
 	private final Setting.Choice mine = choiceSetting("Mine", "What the policy is told to go and mine", List.of(
 			new Setting.Choice.Option("Tungsten", "Infested cobblestone and clay"),
 			new Setting.Choice.Option("Gemstone", "Any stained glass block or pane"),
 			new Setting.Choice.Option("Umber", "Terracotta and smooth red sandstone"),
-			new Setting.Choice.Option("Glacite", "Packed ice")));
+			new Setting.Choice.Option("Glacite", "Packed ice"),
+			new Setting.Choice.Option(BLOCKS, "Whatever is picked under Blocks: logs, another ore, anything"),
+			new Setting.Choice.Option(NOTHING, "No block: when it is only to kill")));
+	private final Setting.Blocks blocks = blockSetting("Blocks", "The blocks to mine when Mine is set to Blocks");
+	private final Setting.Names kill = nameSetting("Kill",
+			"Kinds of mob to kill, as the game types them: zombie, wolf, spider. Mobs near come before blocks");
+	private final Setting.Num tool = numSetting("Tool slot",
+			"The hotbar slot to mine with. 0 takes the first drill, pickaxe or axe on the hotbar", 0, 0, 9, 1, "");
+	private final Setting.Num weapon = numSetting("Weapon slot",
+			"The hotbar slot to fight with. 0 takes the first sword on the hotbar", 0, 0, 9, 1, "");
 
 	private final Keys keys = new Keys();
 	private final Turn turn = new Turn();
@@ -129,8 +141,8 @@ public class Agent extends Feature {
 		status = "";
 		try {
 			link = PolicyLink.connect(PORT, CONNECT_MILLIS, REPLY_MILLIS);
-			link.send(String.format(Locale.ROOT, "{\"hello\":1,\"entityRadius\":%.1f,\"kinds\":[\"%s\"]}",
-					Recorder.entityRange(), mine.get().toLowerCase(Locale.ROOT)));
+			link.send(Hello.line(Recorder.entityRange(), kinds(), kill.get(),
+					(int) Math.round(tool.get()), (int) Math.round(weapon.get())));
 		} catch (IOException e) {
 			failure = "no policy on port " + PORT + " (run `hka serve`): " + e.getMessage();
 			return;
@@ -140,6 +152,17 @@ public class Agent extends Feature {
 			return;
 		}
 		RecorderHooks.tap(line -> answer(mc, line));
+	}
+
+	/** What to mine, as `hka serve` reads it: one of the names it knows, or the ids of the blocks picked. */
+	private List<String> kinds() {
+		if (mine.is(NOTHING)) {
+			return List.of();
+		}
+		if (mine.is(BLOCKS)) {
+			return blocks.get().stream().map(Setting.Blocks::idOf).toList();
+		}
+		return List.of(mine.get());
 	}
 
 	private void stop(Minecraft mc) {
