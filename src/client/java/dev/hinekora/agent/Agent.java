@@ -5,6 +5,7 @@ import dev.hinekora.feature.Feature;
 import dev.hinekora.feature.Setting;
 import dev.hinekora.recorder.Recorder;
 import dev.hinekora.recorder.RecorderHooks;
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.hinekora.util.Keys;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
@@ -14,6 +15,7 @@ import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.EntityHitResult;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +67,9 @@ public class Agent extends Feature {
 	/** Why the agent has to stop, noticed inside the recorder's tick and acted on in ours. */
 	private String failure;
 	private long ticks;
+	/** Whether the policy had attack down on its last answer, and whether that answer put it down. */
+	private boolean attacking;
+	private boolean pressed;
 	private volatile String status = "";
 
 	public Agent() {
@@ -85,8 +90,21 @@ public class Agent extends Feature {
 		ClientTickEvents.START_CLIENT_TICK.register(mc -> {
 			if (instance != null && instance.enabled()) {
 				instance.look(instance.turn.rest());
+				instance.click(mc);
 			}
 		});
+	}
+
+	/**
+	 * A key held down mines a block but never hits a mob: the game hits on a
+	 * click, and only input from the mouse counts as one. So the tick the policy
+	 * puts attack down with a mob under the crosshair is given that click.
+	 */
+	private void click(Minecraft mc) {
+		if (pressed && mc.hitResult instanceof EntityHitResult) {
+			KeyMapping.click(InputConstants.getKey(mc.options.keyAttack.saveString()));
+		}
+		pressed = false;
 	}
 
 	/** Turns the view like the mouse does: both the rotation and the one the frame lerps from. */
@@ -138,6 +156,8 @@ public class Agent extends Feature {
 	private void start(Minecraft mc) {
 		failure = null;
 		ticks = 0;
+		attacking = false;
+		pressed = false;
 		status = "";
 		try {
 			link = PolicyLink.connect(PORT, CONNECT_MILLIS, REPLY_MILLIS);
@@ -197,6 +217,9 @@ public class Agent extends Feature {
 		for (Map.Entry<String, KeyMapping> key : mappings(mc.options).entrySet()) {
 			keys.set(key.getValue(), action.keys().contains(key.getKey()));
 		}
+		boolean attack = action.keys().contains("attack");
+		pressed = attack && !attacking;
+		attacking = attack;
 		if (action.slot() >= 0 && action.slot() != player.getInventory().getSelectedSlot()) {
 			player.getInventory().setSelectedSlot(action.slot());
 		}

@@ -25,6 +25,11 @@ rules there.
 For the first second it presses nothing while the chunks reach the policy.
 Opening any screen (chat, inventory) releases every key until it is closed.
 
+Sprint and sneak may be set to Toggle or Hold in the game's controls; the
+agent brings the key to the state it wants either way. The policy always asks
+for sprint, so with Toggle it presses the key once. A key that was down before
+the agent wanted it (sprint toggled on by hand) is left as it was when it stops.
+
 ## What happens each tick
 
 1. Switching on starts a new recording, so its first lines carry the loaded
@@ -37,7 +42,9 @@ Opening any screen (chat, inventory) releases every key until it is closed.
    {"keys": ["fwd", "attack"], "slot": 0, "yaw": -1.8, "pitch": 0.4, "goal": [2, 12.5, 118.5, -39.5]}
    ```
 
-   `keys` are the `km` names and are held until a reply leaves them out; `yaw`
+   `keys` are the `km` names and are held until a reply leaves them out (the
+   tick `attack` goes down with a mob under the crosshair also counts as a
+   click, since the game hits a mob on a click and mines on a hold); `yaw`
    and `pitch` are the degrees to turn during the next tick; `slot` may be
    missing (leave it). `goal` is only shown: the command (1 go, 2 break,
    3 teleport, 4 attack, 5 use an item) and where.
