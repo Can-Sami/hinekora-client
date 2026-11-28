@@ -8,6 +8,7 @@ import net.minecraft.client.player.LocalPlayer;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Holds vanilla movement keys on the player's behalf, and — critically —
@@ -56,14 +57,40 @@ public final class Keys {
 		set(options.keySprint, down);
 	}
 
-	/** Drive one key, remembering it only while we hold it down ourselves. */
+	/**
+	 * Drive one key, remembering it only if it was up and we put it down. A key
+	 * that is down already is the player's: theirs to hold, and theirs to let go.
+	 */
 	public void set(KeyMapping key, boolean down) {
 		if (down) {
-			pressed.add(key);
-			key.setDown(true);
+			if (put(key::isDown, key::setDown, true)) {
+				pressed.add(key);
+			}
 		} else if (pressed.remove(key)) {
-			key.setDown(false);
+			put(key::isDown, key::setDown, false);
 		}
+	}
+
+	/**
+	 * Brings a key to a state whichever way it works, and says whether it had to
+	 * be touched. With "Sprint: Toggle" or "Sneak: Toggle" in the game's controls
+	 * a press flips the key and a release does nothing, so pressing every tick to
+	 * hold it switches it on and off twenty times a second.
+	 */
+	static boolean put(BooleanSupplier isDown, Press key, boolean down) {
+		if (isDown.getAsBoolean() == down) {
+			return false;
+		}
+		key.setDown(down);
+		if (isDown.getAsBoolean() != down) {
+			key.setDown(true); // a toggle that is down: only another press lets it up
+		}
+		return true;
+	}
+
+	/** {@link KeyMapping#setDown}, so a test can stand in for the game's key. */
+	interface Press {
+		void setDown(boolean down);
 	}
 
 	/**
@@ -95,7 +122,7 @@ public final class Keys {
 	/** Release every key we pressed, and only those. Safe on any exit path. */
 	public void release(Options options) {
 		for (KeyMapping key : pressed) {
-			key.setDown(false);
+			put(key::isDown, key::setDown, false);
 		}
 		pressed.clear();
 	}
